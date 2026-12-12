@@ -477,3 +477,37 @@ def test_finding_to_dict_compact_truncates_large_values():
     (f,) = diff_json({"a": big}, {})
     assert isinstance(f.to_dict(compact=True)["expected"], str)
     assert f.to_dict()["expected"] == big
+
+
+@pytest.mark.parametrize("tolerance", [0.0, 1e-9])
+def test_float_tolerance_is_opt_in(tolerance):
+    findings = diff_json({"price": 0.3}, {"price": 0.30000000000000004},
+                         DiffOptions(float_tolerance=tolerance))
+    assert kinds(findings) == [("$.price", "number_format_changed" if tolerance else "value_changed",
+                                WARN if tolerance else ERROR)]
+
+
+@pytest.mark.parametrize("value", [-1, float("nan"), float("inf")])
+def test_invalid_float_tolerance(value):
+    with pytest.raises(ValueError, match="finite non-negative"):
+        DiffOptions(float_tolerance=value)
+
+
+def test_float_tolerance_keeps_large_changes_and_boolean_types():
+    opts = DiffOptions(float_tolerance=0.01)
+    assert has_errors(diff_json(1.0, 1.02, opts))
+    assert has_errors(diff_json(True, 1, opts))
+    assert has_errors(diff_json(10**400, 0.0, opts))
+    assert has_errors(diff_json(float("inf"), float("-inf"), opts))
+    assert diff_json(1, 1, opts) == []
+    assert kinds(diff_json(1, 1.0, opts)) == [("$", "number_format_changed", WARN)]
+
+
+def test_float_tolerance_unordered_matching_can_reassign_an_earlier_match():
+    opts = DiffOptions.build(unordered=["$.items"], float_tolerance=0.11)
+    # 0.1 can match either candidate; 0.0 can only match 0.05.
+    findings = diff_json({"items": [0.1, 0.0]}, {"items": [0.05, 0.2]}, opts)
+    assert not has_errors(findings)
+    assert len(findings) == 2
+    assert all(f.kind == "number_format_changed" for f in findings)
+    assert has_errors(diff_json({"items": [0.1, 0.0]}, {"items": [0.2, 0.3]}, opts))

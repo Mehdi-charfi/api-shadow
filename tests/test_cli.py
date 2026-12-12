@@ -175,3 +175,24 @@ def test_record_banner_shows_relative_session_path(tmp_path, monkeypatch):
     assert "recording demo" in result.output
     assert ".api-shadow/sessions/demo.jsonl" in result.output
     assert str(tmp_path) not in result.output
+
+
+@pytest.mark.parametrize("strict,exit_code", [(False, 0), (True, 1)])
+def test_replay_float_tolerance_reaches_diff_engine(store, tmp_path, strict, exit_code):
+    expected = {**PRODUCT_V1, "price": 12.50000001}
+    store.append("float", make_exchange(1, "GET", "/products/A1", 200, expected))
+    with serve(make_shop(1, tmp_path / "state.json")) as url:
+        args = ["replay", "-s", "float", "-c", url, "--float-tolerance", "1e-6", "--json"]
+        result = run(str(store.root), *args, *(["--strict"] if strict else []))
+    assert result.exit_code == exit_code, result.output
+    report = json.loads(result.stdout)
+    assert report["summary"]["failed"] == int(strict)
+
+
+@pytest.mark.parametrize("command", ["replay", "mcp"])
+@pytest.mark.parametrize("tolerance", ["nan", "inf", "-1"])
+def test_invalid_tolerance_is_a_usage_error(root, command, tolerance):
+    args = ["-s", "shop", "-c", "http://localhost:1"] if command == "replay" else []
+    result = run(root, command, *args, "--float-tolerance", tolerance)
+    assert result.exit_code == 2
+    assert "finite non-negative" in result.output

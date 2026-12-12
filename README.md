@@ -275,3 +275,11 @@ The code layout is `src/api_shadow/`:
 ## License
 
 MIT
+
+
+### Float tolerance
+
+Use `api-shadow replay --session SESSION --candidate URL --float-tolerance 1e-9`
+to accept JSON numeric differences up to that absolute tolerance. Accepted differences
+appear as `number_format_changed` warnings. With `--strict`, warnings still fail the replay.
+The default tolerance is zero. The option is also available on `api-shadow mcp`.

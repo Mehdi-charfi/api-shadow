@@ -140,7 +140,8 @@ def tool_get_exchange_diff(
         return {**out, "error": f"{type(exc).__name__}: {exc}"}
     route = route_key(str(req.get("method", "GET")), str(req.get("path", "/")))
     opts = DiffOptions.build(mask=mask, route=route, unordered=ctx.config.unordered,
-                             strict_headers=ctx.config.strict_headers)
+                             strict_headers=ctx.config.strict_headers,
+                             float_tolerance=ctx.config.float_tolerance)
     findings = diff_responses(exchange["response"], actual, opts)
     out["candidate_response"] = actual
     out["findings"] = [f.to_dict() for f in findings]

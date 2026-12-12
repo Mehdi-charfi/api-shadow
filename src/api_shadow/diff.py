@@ -330,6 +330,11 @@ class DiffOptions:
     route: str | None = None
     unordered: tuple[tuple[str | int, ...], ...] = ()
     strict_headers: bool = False
+    float_tolerance: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.float_tolerance) or self.float_tolerance < 0:
+            raise ValueError("float_tolerance must be a finite non-negative number")
 
     @classmethod
     def build(
@@ -338,12 +343,14 @@ class DiffOptions:
         route: str | None = None,
         unordered: Iterable[str] = (),
         strict_headers: bool = False,
+        float_tolerance: float = 0.0,
     ) -> DiffOptions:
         return cls(
             mask=mask or Mask(),
             route=route,
             unordered=tuple(tuple(parse_path(p)) for p in unordered),
             strict_headers=strict_headers,
+            float_tolerance=float_tolerance,
         )
 
     def is_unordered(self, segs: Sequence[str | int]) -> bool:
@@ -657,6 +664,16 @@ def _walk(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Fi
                 out.append(
                     Finding("number_format_changed", path, WARN, e, a, "same number, different JSON format")
                 )
+        elif (
+            opts.float_tolerance
+            and (expected_number := _as_decimal(e)) is not None
+            and (actual_number := _as_decimal(a)) is not None
+            and abs(expected_number - actual_number) <= Decimal(str(opts.float_tolerance))
+        ):
+            out.append(
+                Finding("number_format_changed", path, WARN, e, a,
+                        f"numbers differ within absolute tolerance {opts.float_tolerance}")
+            )
         elif not (isinstance(e, float) and isinstance(a, float) and math.isnan(e) and math.isnan(a)):
             out.append(Finding("value_changed", path, ERROR, e, a))
         return
@@ -763,6 +780,40 @@ def _walk_unordered(e: list, a: list, segs: list[str | int], opts: DiffOptions, 
                 Finding("number_format_changed", path, WARN, MISSING, MISSING,
                         "same items, but some numbers changed JSON format (e.g. 1 -> 1.0)")
             )
+        return
+    if opts.float_tolerance:
+        unmatched_e = [json.loads(item) for item, count in (e_count - a_count).items() for _ in range(count)]
+        unmatched_a = [json.loads(item) for item, count in (a_count - e_count).items() for _ in range(count)]
+        candidates = []
+        for expected in unmatched_e:
+            edges = []
+            for index, actual in enumerate(unmatched_a):
+                findings = []
+                _walk(expected, actual, item_segs, opts, findings)
+                if not has_errors(findings):
+                    edges.append((index, findings))
+            candidates.append(edges)
+        matched = {}
+
+        def match(expected_index, seen):
+            for actual_index, findings in candidates[expected_index]:
+                if actual_index in seen:
+                    continue
+                seen.add(actual_index)
+                if actual_index not in matched or match(matched[actual_index][0], seen):
+                    matched[actual_index] = (expected_index, findings)
+                    return True
+            return False
+
+        matched_e = {index for index in range(len(unmatched_e)) if match(index, set())}
+        for _, findings in matched.values():
+            out.extend(findings)
+        for index, item in enumerate(unmatched_e):
+            if index not in matched_e:
+                out.append(Finding("missing_item", path, ERROR, item, MISSING, "unordered array comparison"))
+        for index, item in enumerate(unmatched_a):
+            if index not in matched:
+                out.append(Finding("extra_item", path, ERROR, MISSING, item, "unordered array comparison"))
         return
     for item, n in (e_count - a_count).items():
         for _ in range(n):
