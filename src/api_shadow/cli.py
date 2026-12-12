@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import sys
 from pathlib import Path
@@ -105,7 +106,10 @@ def _replay_config(
     unordered: list[str],
     strict_headers: bool,
     strict: bool,
+    float_tolerance: float = 0.0,
 ) -> ReplayConfig:
+    if not math.isfinite(float_tolerance) or float_tolerance < 0:
+        raise ReplayError("--float-tolerance must be a finite non-negative number")
     overrides: dict[str, str | None] = {}
     for raw in header:
         name, value = parse_header_override(raw)
@@ -129,6 +133,7 @@ def _replay_config(
         unordered=list(unordered),
         strict_headers=strict_headers,
         warnings_fail=strict,
+        float_tolerance=float_tolerance,
     )
 
 
@@ -284,6 +289,7 @@ def replay_cmd(
     allow_unsafe: bool = typer.Option(False, "--allow-unsafe", help="Also replay POST/PUT/PATCH/DELETE."),
     header: list[str] = typer.Option([], "--header", "-H", help="Override a request header: 'name: value' ('name:' removes it)."),
     unordered: list[str] = typer.Option([], "--unordered-arrays", help="Compare the array at PATH as a multiset; repeatable."),
+    float_tolerance: float = typer.Option(0.0, "--float-tolerance", help="Absolute tolerance for JSON numbers; differences within EPS are warnings."),
     strict_headers: bool = typer.Option(False, "--strict-headers", help="Compare every response header."),
     strict: bool = typer.Option(False, "--strict", help="Treat warnings as failures."),
     not_local: bool = typer.Option(False, "--i-know-this-is-not-local", help="Allow a non-localhost URL."),
@@ -299,6 +305,7 @@ def replay_cmd(
             only=only, fail_fast=fail_fast, reset_cmd=reset_cmd, reset_each=reset_each,
             allow_unsafe=allow_unsafe, header=header, not_local=not_local, timeout=timeout,
             unordered=unordered, strict_headers=strict_headers, strict=strict,
+            float_tolerance=float_tolerance,
         )
         if not as_json:
             console.print(f"Replaying [cyan]{session}[/cyan] against {candidate}", highlight=False)
@@ -471,6 +478,7 @@ def mcp(
     allow_unsafe: bool = typer.Option(False, "--allow-unsafe", help="Let run_replay send POST/PUT/PATCH/DELETE."),
     header: list[str] = typer.Option([], "--header", "-H", help="Header override for every replayed request."),
     unordered: list[str] = typer.Option([], "--unordered-arrays", help="Compare the array at PATH as a multiset."),
+    float_tolerance: float = typer.Option(0.0, "--float-tolerance", help="Absolute tolerance for JSON numbers; differences within EPS are warnings."),
     not_local: bool = typer.Option(False, "--i-know-this-is-not-local", help="Allow non-localhost candidate URLs."),
     timeout: float = typer.Option(30.0, "--timeout", help="Per-request timeout in seconds."),
 ) -> None:
@@ -482,6 +490,7 @@ def mcp(
             only=[], fail_fast=False, reset_cmd=reset_cmd, reset_each=reset_each,
             allow_unsafe=allow_unsafe, header=header, not_local=not_local, timeout=timeout,
             unordered=unordered, strict_headers=False, strict=False,
+            float_tolerance=float_tolerance,
         )
     except ReplayError as exc:
         fail(str(exc))

@@ -58,6 +58,7 @@ class ReplayConfig:
     unordered: list[str] = field(default_factory=list)
     strict_headers: bool = False
     warnings_fail: bool = False
+    float_tolerance: float = 0.0
 
 
 def parse_header_override(raw: str) -> tuple[str, str | None]:
@@ -464,7 +465,8 @@ def replay(
     if cfg.only and not selected:
         report.warnings.append(f"--only {cfg.only} matched no exchanges")
     unordered = list(dict.fromkeys([*cfg.unordered, *((mask_data or {}).get("unordered_arrays") or [])]))
-    base_opts = DiffOptions.build(unordered=unordered, strict_headers=cfg.strict_headers)
+    base_opts = DiffOptions.build(unordered=unordered, strict_headers=cfg.strict_headers,
+                                  float_tolerance=cfg.float_tolerance)
 
     def handle(ex, response, reason, duration):
         ex_id, method, path, route = _identity(ex)
@@ -475,7 +477,8 @@ def replay(
                                     expected_status=expected.get("status"))
         else:
             opts = DiffOptions(mask=mask, route=route, unordered=base_opts.unordered,
-                               strict_headers=cfg.strict_headers)
+                               strict_headers=cfg.strict_headers,
+                               float_tolerance=cfg.float_tolerance)
 
             findings = diff_responses(expected, response, opts)
             failed = has_errors(findings) or (cfg.warnings_fail and bool(findings))

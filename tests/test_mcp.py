@@ -117,3 +117,13 @@ def test_server_call_tool_roundtrip(ctx):
     result = asyncio.run(server.call_tool("list_sessions", {}))
     text = json.dumps(result.model_dump() if hasattr(result, "model_dump") else result, default=str)
     assert "shop" in text
+
+
+def test_mcp_replay_uses_configured_float_tolerance(store, tmp_path):
+    expected = {**PRODUCT_V1, "price": 12.50000001}
+    store.append("float", make_exchange(1, "GET", "/products/A1", 200, expected))
+    ctx = ToolContext(str(store.root), ReplayConfig(float_tolerance=1e-6))
+    with serve(make_shop(1, tmp_path / "state.json")) as url:
+        result = tool_run_replay(ctx, "float", url)
+    assert result["ok"] is True
+    assert result["summary"]["failed"] == 0

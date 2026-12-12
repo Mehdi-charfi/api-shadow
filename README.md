@@ -183,7 +183,7 @@ Add `--json` to get a machine-readable report and `--fail-fast` to stop at the f
 | --- | --- |
 | `api-shadow record --target URL --session NAME` | Recording reverse proxy (`--port`, `--redact`, `--redact-header`, `--redact-field`) |
 | `api-shadow calibrate --baseline URL --session NAME` | Learn the noise mask from the old API (`--runs`, `--unordered-arrays`, `--only`) |
-| `api-shadow replay --candidate URL --session NAME` | Replay and diff; exit `0`/`1` (`--json`, `--only GLOB`, `--fail-fast`, `--strict`, `--strict-headers`) |
+| `api-shadow replay --candidate URL --session NAME` | Replay and diff; exit `0`/`1` (`--json`, `--only GLOB`, `--fail-fast`, `--strict`, `--strict-headers`, `--float-tolerance EPS`) |
 | `api-shadow show [--session NAME] [--exchange ID]` | List sessions or exchanges, or print one exchange in full |
 | `api-shadow ignore --session NAME --path '$.items[*].etag'` | Add or remove (`--remove`) a mask path, optionally for one `--route` |
 | `api-shadow setup` | Register the MCP server with Claude Code, Cursor and Antigravity |
