@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
+import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -143,6 +145,37 @@ def render_replay(console: Console, report: ReplayReport, *, verbose: bool = Fal
     console.print(f"[{color}]{icon}[/{color}] [bold]{escape(line)}[/bold]")
     if report.ok and report.warning_count and not verbose:
         console.print("[dim]  (warnings do not fail the run; use --verbose to list them)[/dim]")
+
+
+def render_junit_xml(report: ReplayReport) -> str:
+    """Render a ReplayReport as JUnit XML for CI dashboards."""
+    suites = ET.Element("testsuites")
+    suite = ET.SubElement(
+        suites,
+        "testsuite",
+        name=f"api-shadow:{report.session}",
+        tests=str(len(report.results)),
+        failures=str(report.failed),
+        errors=str(report.errors),
+        skipped=str(report.skipped),
+    )
+    for r in report.results:
+        attrs: dict[str, str] = {"classname": r.route, "name": r.id}
+        if r.duration_ms is not None:
+            attrs["time"] = f"{r.duration_ms / 1000:.6f}"
+        tc = ET.SubElement(suite, "testcase", **attrs)
+        if r.outcome == FAILED:
+            buf = io.StringIO()
+            render_result(Console(file=buf, no_color=True, highlight=False, soft_wrap=True, width=140), r)
+            fail_el = ET.SubElement(tc, "failure", message=f"{len(r.findings)} finding(s)")
+            fail_el.text = buf.getvalue().rstrip()
+        elif r.outcome == ERRORED:
+            err_el = ET.SubElement(tc, "error", message=r.reason or "error")
+            err_el.text = r.reason or ""
+        elif r.outcome == SKIPPED:
+            ET.SubElement(tc, "skipped", message=r.reason or "skipped")
+    ET.indent(suites, space="  ")
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(suites, encoding="unicode") + "\n"
 
 
 def render_calibration(console: Console, result: Mapping[str, Any], mask_path: str) -> None:
