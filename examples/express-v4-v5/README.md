@@ -107,30 +107,28 @@ It keeps bracket notation as literal query parameter keys.
 
 ### 3. Async Error Handling
 
-Express 4 requires rejected promises from async route handlers
-to be forwarded to error handling middleware, for example
-using `try/catch` and `next(error)`.
+Express 4 requires rejected promises from async route handlers to be forwarded to error-handling middleware, for example using `try/catch` and `next(error)`.
 
-Express 5 automatically forwards rejected promises from async
-route handlers to error handling middleware.
+Express 5 automatically forwards rejected promises from async route handlers to error-handling middleware.
 
-Both examples return an HTTP 500 response for the async error.
-The default error response bodies may contain different stack traces.
-These stack traces are implementation details and should not be
-treated as stable API contracts.
+Both applications run in production mode in this demo, so their default error handlers return the same HTTP 500 response without exposing stack traces.
+
+The replay confirms that the migrated async error handler preserves the same behavior across both versions.
 
 ## Expected Results
 
-The replay should detect differences in:
+The replay should detect two behavioral differences:
 
-- Wildcard route parameter format.
-- Nested query parameter parsing.
-- Async error response body, including stack trace differences.
+- Wildcard route parameter format: Express 4 returns a string, while Express 5 returns an array.
+- Query parsing: Express 4 parses bracket notation into nested objects, while Express 5 keeps bracket notation as literal keys.
 
-The exact error response text may vary by runtime and environment.
+The async error handling comparison should pass because both applications return the same production-mode HTTP 500 response.
 
-A replay exit code of `1` is expected because this demo intentionally
-compares two versions with behavioral differences.
+Expected replay result:
+
+**3 passed · 2 failed · 0 skipped**
+
+A replay exit code of `1` is expected because the two detected differences are intentional migration findings.
 
 ## What This Demonstrates
 
