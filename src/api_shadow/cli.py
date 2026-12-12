@@ -48,6 +48,19 @@ def store() -> Store:
     return Store.at(_state["root"])
 
 
+def display_path(path: Path, cwd: Path | None = None) -> str:
+    """Show ``path`` relative to the working directory, with forward slashes, when it is inside it.
+
+    Falls back to the full resolved path for anything outside the working directory.
+    """
+    resolved = path.resolve()
+    base = (cwd or Path.cwd()).resolve()
+    try:
+        return resolved.relative_to(base).as_posix()
+    except ValueError:
+        return str(resolved)
+
+
 def fail(message: str, as_json: bool = False, code: int = EXIT_USAGE) -> None:
     if as_json:
         print_json({"ok": False, "error": message, "exit_code": code})
@@ -165,13 +178,14 @@ def record(
     proxy = create_proxy_app(target, recorder, timeout=timeout)
     out = err if as_json else console
     out.print(f"[bold]api-shadow[/bold] recording [cyan]{session}[/cyan] "
-              f"{'(appending) ' if appending else ''}{_report.ARROW} {st.session_path(session)}")
+              f"{'(appending) ' if appending else ''}{_report.ARROW} {display_path(st.session_path(session))}")
     out.print(f"  proxy  http://{host}:{port}  {_report.ARROW}  {target}")
     out.print("  Point your client/tests at the proxy. Press Ctrl+C to stop.")
     if first_time:
         out.print(
             "[yellow]note:[/yellow] recordings may contain secrets (tokens, cookies). "
-            f"{st.root}/ has its own .gitignore; also consider adding '{st.root.as_posix()}/' to your .gitignore."
+            f"{display_path(st.root)}/ has its own .gitignore; also consider adding "
+            f"'{display_path(st.root)}/' to your .gitignore."
         )
     out.print("[dim]  Responses are buffered (streaming arrives all at once) in v0.1.[/dim]")
 

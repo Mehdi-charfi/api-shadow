@@ -20,7 +20,7 @@ with httpx.Client(base_url=base, timeout=10) as client:
         ("GET", "/customers/2", None),
         ("POST", "/customers", {"name": "Marvin", "nickname": "Martian"}),
         ("POST", "/customers", {"name": "Elmer"}),  # no nickname: optional in v1
-        ("GET", "/customers/4", None),
+        ("GET", "/customers/2", None),  # pre-seeded: independent of the POSTs above
         ("POST", "/orders", {"sku": "A1", "qty": 2}),
         ("POST", "/orders", {"sku": "C3", "qty": "3"}),  # qty as a string: coerced
         ("GET", "/orders/1", None),

@@ -23,7 +23,7 @@ noise auto-filtered.**
   $.launched_at  value_changed  "2026-01-01T09:00:00+00:00" → "2026-01-01T09:00:00Z"
                  same instant, different datetime format (Z vs +00:00, precision?)
 
-✗ 6 passed · 9 failed · 0 skipped
+✗ 7 passed · 8 failed · 0 skipped
 ```
 
 The first target is **FastAPI apps migrating from Pydantic v1 to v2**. That migration silently changes

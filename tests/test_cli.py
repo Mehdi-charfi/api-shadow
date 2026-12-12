@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from api_shadow.cli import app
+from api_shadow.cli import app, display_path
 
 from .apps import make_shop, write_reset_script
 from .conftest import make_exchange, serve
@@ -145,3 +146,32 @@ def test_bad_header_override(root):
 def test_version():
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0 and "api-shadow" in result.stdout
+
+
+def test_display_path_relative_inside_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / ".api-shadow" / "sessions" / "demo.jsonl"
+    assert display_path(target) == ".api-shadow/sessions/demo.jsonl"
+    assert display_path(Path(".api-shadow/sessions/demo.jsonl")) == ".api-shadow/sessions/demo.jsonl"
+
+
+def test_display_path_absolute_outside_cwd(tmp_path):
+    inside = tmp_path / "project"
+    inside.mkdir()
+    outside = tmp_path / "elsewhere" / "demo.jsonl"
+    assert display_path(outside, cwd=inside) == str(outside.resolve())
+
+
+def test_record_banner_shows_relative_session_path(tmp_path, monkeypatch):
+    """The banner is printed before the proxy binds; a port already in use stops it right after."""
+    import socket
+
+    monkeypatch.chdir(tmp_path)
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        result = runner.invoke(app, ["record", "--target", "http://127.0.0.1:9", "--session", "demo", "--port", str(port)])
+    assert "recording demo" in result.output
+    assert ".api-shadow/sessions/demo.jsonl" in result.output
+    assert str(tmp_path) not in result.output
