@@ -77,7 +77,7 @@ def test_decode_json_null_body():
 def test_decompress():
     assert decompress(gzip.compress(b"hi"), "gzip") == b"hi"
     assert decompress(b"raw", None) == b"raw"
-    assert decompress(b"x", "br") is None
+    assert decompress(b"x", "unknown-coding") is None
 
 
 # =========================================================================== headers
@@ -271,3 +271,115 @@ def test_recording_appends_to_existing_session(store):
         httpx.get(proxy + "/echo")
     ids = [e["id"] for e in store.load("rec")]
     assert ids == ["ex_000005", "ex_000006"]
+
+
+# =========================================================================== streaming + compression
+
+
+def _sse_app(delay: float):
+    import asyncio
+
+    from starlette.responses import StreamingResponse
+
+    async def events(_request):
+        async def gen():
+            yield b"data: first\n\n"
+            await asyncio.sleep(delay)
+            yield b"data: second\n\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    return Starlette(routes=[Route("/events", events)])
+
+
+def test_proxy_streams_sse_live_and_records_complete_stream(store):
+    import time
+
+    recorder = Recorder(store, "sse")
+    delay = 2.0
+    with serve(_sse_app(delay)) as up, serve(create_proxy_app(up, recorder)) as proxy:
+        started = time.perf_counter()
+        with httpx.stream("GET", proxy + "/events", timeout=10) as r:
+            chunks = r.iter_raw()
+            first = next(chunks)
+            first_at = time.perf_counter() - started
+            rest = b"".join(chunks)
+        total = time.perf_counter() - started
+    assert first.startswith(b"data: first")
+    # The first event reached the client long before the upstream finished the stream.
+    assert total >= delay and first_at < total - delay / 2
+    assert b"data: second" in rest
+    assert r.headers["content-type"].startswith("text/event-stream")
+    (ex,) = store.load("sse")
+    assert ex["streamed"] is True
+    assert ex["response"]["body"] == {"encoding": "text", "data": "data: first\n\ndata: second\n\n"}
+
+
+def test_proxy_does_not_record_aborted_stream(store):
+    import time
+
+    recorder = Recorder(store, "sse")
+    with serve(_sse_app(2.0)) as up, serve(create_proxy_app(up, recorder)) as proxy:
+        with httpx.stream("GET", proxy + "/events", timeout=10) as r:
+            next(r.iter_raw())  # read one event, then hang up
+        time.sleep(2.5)
+    assert recorder.count == 0
+    assert recorder.incomplete_streams == 1
+    assert not store.exists("sse")
+
+
+def _compressed_app():
+    import brotli
+    import zstandard
+
+    payload = json.dumps({"compressed": True}).encode()
+
+    async def br(_request):
+        return Response(brotli.compress(payload), headers={"content-encoding": "br", "content-type": "application/json"})
+
+    async def zstd(_request):
+        return Response(zstandard.ZstdCompressor().compress(payload), headers={"content-encoding": "zstd", "content-type": "application/json"})
+
+    return Starlette(routes=[Route("/br", br), Route("/zstd", zstd)])
+
+
+@pytest.mark.parametrize("coding", ["br", "zstd"])
+def test_proxy_records_brotli_and_zstd(store, coding):
+    recorder = Recorder(store, "c")
+    with serve(_compressed_app()) as up, serve(create_proxy_app(up, recorder)) as proxy:
+        r = httpx.get(proxy + "/" + coding, headers={"accept-encoding": coding})
+    assert r.headers["content-encoding"] == coding
+    assert r.json() == {"compressed": True}
+    (ex,) = store.load("c")
+    assert ex["response"]["body"] == {"encoding": "json", "data": {"compressed": True}}
+    assert ex["request"]["headers"]["accept-encoding"] == coding
+
+
+@pytest.mark.parametrize("coding", ["br", "zstd"])
+def test_replay_decodes_brotli_and_zstd(coding):
+    from api_shadow.replay import replay
+
+    from .conftest import make_exchange
+
+    ex = make_exchange(1, "GET", "/" + coding, 200, {"compressed": True})
+    ex["request"]["headers"] = {"accept-encoding": coding}
+    with serve(_compressed_app()) as up:
+        report = replay("c", [ex], up)
+    assert report.ok, report.to_dict()
+
+
+def test_decompress_brotli_and_zstd_roundtrip():
+    import brotli
+    import zstandard
+
+    assert decompress(brotli.compress(b"hi"), "br") == b"hi"
+    assert decompress(zstandard.ZstdCompressor().compress(b"hi"), "zstd") == b"hi"
+    assert decompress(gzip.compress(brotli.compress(b"hi")), "br, gzip") == b"hi"
+    assert decompress(b"not brotli", "br") is None
+    assert decompress(b"x", "compress") is None
+
+
+def test_custom_root_is_left_committable(tmp_path):
+    custom = Store.at(tmp_path / "tests" / "shadow")
+    custom.ensure()
+    assert not (custom.root / ".gitignore").exists()

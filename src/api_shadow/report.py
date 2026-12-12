@@ -226,6 +226,8 @@ def render_exchange(console: Console, exchange: Mapping[str, Any]) -> None:
 def render_record_summary(console: Console, summary: Mapping[str, Any]) -> None:
     console.print()
     console.print(f"[bold]Recorded {summary['recorded']} exchange(s)[/bold] into session {summary['session']!r}")
+    if summary.get("incomplete_streams"):
+        console.print(f"[yellow]{summary['incomplete_streams']} stream(s) ended before completing and were not recorded[/yellow]")
     if summary.get("upstream_errors"):
         console.print(f"[yellow]{summary['upstream_errors']} request(s) failed upstream and were not recorded[/yellow]")
     for title, key in (("method", "by_method"), ("route", "by_route"), ("status", "by_status")):

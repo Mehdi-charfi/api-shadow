@@ -13,6 +13,7 @@ from . import report as _report
 from .calibrate import calibrate as run_calibration
 from .calibrate import merged_mask
 from .diff import PathError, normalize_mask_path, parse_path
+from .redact import Redaction
 from .replay import ReplayConfig, ReplayError, parse_header_override, replay, safety_warnings
 from .report import (
     make_console,
@@ -141,6 +142,9 @@ def record(
     port: int = typer.Option(8100, "--port", "-p", help="Port the recording proxy listens on."),
     host: str = typer.Option("127.0.0.1", "--host", help="Interface the proxy binds to."),
     timeout: float = typer.Option(30.0, "--timeout", help="Upstream timeout in seconds."),
+    redact: bool = typer.Option(False, "--redact", help="Redact sensitive headers (authorization, cookies, API keys) before saving."),
+    redact_header: list[str] = typer.Option([], "--redact-header", help="Also redact this header; repeatable."),
+    redact_field: list[str] = typer.Option([], "--redact-field", help="Redact a JSON body field, e.g. '$.password' or '$.users[*].email'; repeatable."),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Do not print each exchange."),
     as_json: bool = typer.Option(False, "--json", help="Print the final summary as JSON."),
 ) -> None:
@@ -174,20 +178,35 @@ def record(
             highlight=False,
         )
 
-    recorder = Recorder(st, session, on_record=on_record)
+    try:
+        redaction = Redaction.build(defaults=redact, headers=redact_header, fields=redact_field)
+    except PathError as exc:
+        fail(f"--redact-field: {exc}", as_json)
+    if redaction.fields:
+        # Redacted response fields can never match on replay: mask them from the start.
+        mask = st.load_mask(session)
+        entries = mask.setdefault("paths", [])
+        for f in redaction.fields:
+            path = normalize_mask_path(f)
+            if not any(e.get("path") == path and e.get("scope", "*") == "*" for e in entries if isinstance(e, dict)):
+                entries.append({"path": path, "scope": "*", "source": "redact"})
+        st.save_mask(session, mask)
+    recorder = Recorder(st, session, on_record=on_record, redaction=redaction)
     proxy = create_proxy_app(target, recorder, timeout=timeout)
     out = err if as_json else console
     out.print(f"[bold]api-shadow[/bold] recording [cyan]{session}[/cyan] "
               f"{'(appending) ' if appending else ''}{_report.ARROW} {display_path(st.session_path(session))}")
     out.print(f"  proxy  http://{host}:{port}  {_report.ARROW}  {target}")
     out.print("  Point your client/tests at the proxy. Press Ctrl+C to stop.")
-    if first_time:
+    if redaction.active:
+        out.print(f"  redacting headers: {', '.join(sorted(redaction.headers)) or '-'}; fields: {', '.join(redaction.fields) or '-'}")
+    if first_time and not redaction.active:
+        protected = (st.root / ".gitignore").exists()
         out.print(
-            "[yellow]note:[/yellow] recordings may contain secrets (tokens, cookies). "
-            f"{display_path(st.root)}/ has its own .gitignore; also consider adding "
-            f"'{display_path(st.root)}/' to your .gitignore."
+            "[yellow]note:[/yellow] recordings may contain secrets (tokens, cookies); use --redact to strip them. "
+            + (f"{display_path(st.root)}/ has its own .gitignore." if protected
+               else f"{display_path(st.root)}/ is NOT git-ignored: redact before committing it.")
         )
-    out.print("[dim]  Responses are buffered (streaming arrives all at once) in v0.1.[/dim]")
 
     config = uvicorn.Config(
         proxy, host=host, port=port, log_level="warning", access_log=False, lifespan="on",
@@ -220,6 +239,7 @@ def calibrate(
     header: list[str] = typer.Option([], "--header", "-H", help="Override a request header: 'name: value'."),
     not_local: bool = typer.Option(False, "--i-know-this-is-not-local", help="Allow a non-localhost URL."),
     timeout: float = typer.Option(30.0, "--timeout", help="Per-request timeout in seconds."),
+    unordered: list[str] = typer.Option([], "--unordered-arrays", help="Compare the array at PATH as a multiset (saved to the mask, so replay uses it too); repeatable."),
     as_json: bool = JsonOpt,
 ) -> None:
     """Replay against the OLD server twice and learn which paths are noise."""
@@ -229,7 +249,7 @@ def calibrate(
         cfg = _replay_config(
             only=only, fail_fast=False, reset_cmd=reset_cmd, reset_each=reset_each,
             allow_unsafe=allow_unsafe, header=header, not_local=not_local, timeout=timeout,
-            unordered=[], strict_headers=False, strict=False,
+            unordered=unordered, strict_headers=False, strict=False,
         )
         for w in safety_warnings(cfg, exchanges):
             (err if as_json else console).print(f"[yellow]warning:[/yellow] {w}")
@@ -398,6 +418,47 @@ def ignore(
     else:
         console.print("Nothing changed (already present)" if not remove else "Nothing to remove")
     console.print(f"[dim]{saved}[/dim]")
+
+
+# --------------------------------------------------------------------------- setup
+
+
+@app.command()
+def setup(
+    client: list[str] = typer.Option([], "--client", help="claude, cursor or antigravity; repeatable (default: all three)."),
+    project: Path = typer.Option(Path("."), "--project", help="Project directory to write the config files into."),
+    allow_unsafe: bool = typer.Option(False, "--allow-unsafe", help="Let run_replay send POST/PUT/PATCH/DELETE."),
+    reset_cmd: str | None = typer.Option(None, "--reset-cmd", help="Reset command run_replay uses (fixed by you, not the agent)."),
+    reset_each: bool = typer.Option(False, "--reset-each", help="Run --reset-cmd before every exchange."),
+    header: list[str] = typer.Option([], "--header", "-H", help="Header override for every replayed request."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change without writing."),
+    as_json: bool = JsonOpt,
+) -> None:
+    """Register the api-shadow MCP server with Claude Code, Cursor and Antigravity (project config)."""
+    from .setup_mcp import CLIENTS, SetupError, apply
+
+    root = Path(_state["root"]) if _state["root"] else project / ".api-shadow"
+    try:
+        for raw in header:
+            parse_header_override(raw)
+        changes = apply(
+            project, [c.lower() for c in client] or list(CLIENTS), root=root, allow_unsafe=allow_unsafe,
+            reset_cmd=reset_cmd, reset_each=reset_each, headers=header, dry_run=dry_run,
+        )
+    except (SetupError, ReplayError) as exc:
+        fail(str(exc), as_json)
+    if as_json:
+        print_json({"ok": True, "dry_run": dry_run, "changes": [c.to_dict() for c in changes]})
+        return
+    for c in changes:
+        verb = {"created": "created", "updated": "updated", "unchanged": "already set up"}[c.status]
+        if dry_run and c.status != "unchanged":
+            verb = f"would be {verb}"
+        console.print(f"  {c.client:<12} {display_path(c.path)}  [dim]{verb}[/dim]", highlight=False)
+    console.print(
+        "Restart your agent (or reload MCP servers) to pick it up. In Claude Code, approve the "
+        "project server when prompted." if not dry_run else "Dry run: nothing was written."
+    )
 
 
 # --------------------------------------------------------------------------- mcp

@@ -224,8 +224,50 @@ def decode_body(body: Mapping[str, Any] | None, content_type: str | None = None)
     raise StoreError(f"unknown body encoding {encoding!r}")
 
 
+def _brotli():
+    try:
+        import brotli  # type: ignore[import-not-found]
+    except ImportError:  # pragma: no cover - brotli is a declared dependency
+        try:
+            import brotlicffi as brotli  # type: ignore[import-not-found,no-redef]
+        except ImportError:
+            return None
+    return brotli
+
+
+def _zstd_decompress(data: bytes) -> bytes | None:
+    try:
+        import zstandard  # type: ignore[import-not-found]
+    except ImportError:  # pragma: no cover - zstandard is a declared dependency
+        return None
+    # Streaming reader: works for frames that do not declare their content size.
+    with zstandard.ZstdDecompressor().stream_reader(data) as reader:
+        return reader.read()
+
+
+def decodable_codings() -> frozenset[str]:
+    """Content-codings api-shadow can undo for storage (and so may request upstream)."""
+    codings = {"identity", "gzip", "x-gzip", "deflate"}
+    if _brotli() is not None:
+        codings.add("br")
+    try:
+        import zstandard  # noqa: F401  # type: ignore[import-not-found]
+    except ImportError:  # pragma: no cover
+        pass
+    else:
+        codings.add("zstd")
+    return frozenset(codings)
+
+
+def filter_accept_encoding(value: str) -> str | None:
+    """Keep only the codings in an Accept-Encoding header that we can decode."""
+    allowed = decodable_codings()
+    kept = [t.strip() for t in value.split(",") if t.split(";", 1)[0].strip().lower() in allowed]
+    return ", ".join(kept) or None
+
+
 def decompress(content: bytes, content_encoding: str | None) -> bytes | None:
-    """Undo gzip/deflate content-coding. Returns ``None`` if the coding is unsupported."""
+    """Undo gzip / deflate / br / zstd content-coding. ``None`` if a coding is unsupported."""
     if not content_encoding:
         return content
     data = content
@@ -241,9 +283,19 @@ def decompress(content: bytes, content_encoding: str | None) -> bytes | None:
                     data = zlib.decompress(data)
                 except zlib.error:
                     data = zlib.decompress(data, -zlib.MAX_WBITS)
+            elif coding == "br":
+                brotli = _brotli()
+                if brotli is None:
+                    return None
+                data = brotli.decompress(data)
+            elif coding == "zstd":
+                result = _zstd_decompress(data)
+                if result is None:
+                    return None
+                data = result
             else:
                 return None
-        except zlib.error:
+        except Exception:  # corrupt payloads from any codec: keep the raw bytes instead
             return None
     return data
 
@@ -305,13 +357,15 @@ class Store:
     def ensure(self) -> bool:
         """Create the directory tree. Returns True if it did not exist before.
 
-        A ``.gitignore`` containing ``*`` is written inside the root so recordings,
-        which may contain secrets, are never committed by accident.
+        In the default ``.api-shadow`` directory a ``.gitignore`` containing ``*`` is written,
+        so recordings (which may contain secrets) are never committed by accident. A custom
+        ``--root`` (e.g. ``tests/shadow`` for a redacted CI session) is a deliberate choice
+        and is left committable.
         """
         created = not self.root.exists()
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         gitignore = self.root / ".gitignore"
-        if not gitignore.exists():
+        if self.root.name == DEFAULT_ROOT and not gitignore.exists():
             gitignore.write_text(
                 "# api-shadow recordings may contain secrets (tokens, cookies, PII).\n*\n",
                 encoding="utf-8",

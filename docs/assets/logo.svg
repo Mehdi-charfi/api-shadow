@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="api-shadow logo">
+  <rect width="160" height="160" rx="36" fill="#14161d"/>
+  <rect x="44" y="50" width="76" height="66" rx="12" fill="none" stroke="#5b6274" stroke-width="6" stroke-dasharray="10 8"/>
+  <rect x="32" y="38" width="76" height="66" rx="12" fill="#1f2330" stroke="#e8edf5" stroke-width="6"/>
+  <path d="M48 62 h44 M48 76 h30 M48 90 h38" stroke="#e8edf5" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="114" cy="112" r="20" fill="#f76770"/>
+  <path d="M104 107 h20 M104 118 h20 M119 100 l-10 24" stroke="#14161d" stroke-width="4.5" stroke-linecap="round"/>
+</svg>

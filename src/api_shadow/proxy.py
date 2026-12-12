@@ -1,9 +1,9 @@
 """``record``: a buffering reverse proxy that writes every exchange to a JSONL session.
 
-Responses are passed back to the client byte-for-byte (status, headers, body), except that
-hop-by-hop headers are dropped and the whole body is buffered before it is sent. Streaming
-responses (SSE, chunked downloads) therefore arrive all at once: fine for recording, not
-for latency-sensitive clients. This is a documented v0.1 limitation.
+Responses are passed back to the client byte-for-byte (status, headers, body); only
+hop-by-hop headers are dropped. Sized responses are relayed whole. Unsized responses
+(chunked transfer, server-sent events) are streamed to the client chunk by chunk as they
+arrive, and recorded once the stream completes.
 """
 
 from __future__ import annotations
@@ -19,14 +19,16 @@ from typing import Any
 import httpx
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from .redact import Redaction
 from .store import (
     HOP_BY_HOP,
     Store,
     decompress,
     encode_body,
+    filter_accept_encoding,
     make_exchange_id,
     normalize_headers,
     route_template,
@@ -48,10 +50,12 @@ class Recorder:
     store: Store
     session: str
     on_record: Callable[[dict[str, Any]], None] | None = None
+    redaction: Redaction | None = None
     by_method: Counter = field(default_factory=Counter)
     by_route: Counter = field(default_factory=Counter)
     by_status: Counter = field(default_factory=Counter)
     upstream_errors: int = 0
+    incomplete_streams: int = 0
 
     def __post_init__(self) -> None:
         self._lock = threading.Lock()
@@ -62,7 +66,12 @@ class Recorder:
     def count(self) -> int:
         return self._next - self.first_index
 
-    def record(self, request: dict[str, Any], response: dict[str, Any], duration_ms: float) -> dict[str, Any]:
+    def record(
+        self, request: dict[str, Any], response: dict[str, Any], duration_ms: float, *, streamed: bool = False
+    ) -> dict[str, Any]:
+        if self.redaction is not None and self.redaction.active:
+            request = self.redaction.apply(request)
+            response = self.redaction.apply(response)
         with self._lock:
             exchange = {
                 "id": make_exchange_id(self._next),
@@ -71,6 +80,8 @@ class Recorder:
                 "response": response,
                 "duration_ms": round(duration_ms, 1),
             }
+            if streamed:
+                exchange["streamed"] = True
             self.store.append(self.session, exchange)
             self._next += 1
             method = request["method"]
@@ -86,16 +97,11 @@ class Recorder:
             "session": self.session,
             "recorded": self.count,
             "upstream_errors": self.upstream_errors,
+            "incomplete_streams": self.incomplete_streams,
             "by_method": dict(self.by_method.most_common()),
             "by_route": dict(self.by_route.most_common()),
             "by_status": {str(k): v for k, v in sorted(self.by_status.items())},
         }
-
-
-def _forward_accept_encoding(value: str) -> str | None:
-    """Ask upstream only for codings we can decode for storage (gzip/deflate)."""
-    kept = [t.strip() for t in value.split(",") if t.split(";", 1)[0].strip().lower() in ("gzip", "deflate", "identity", "x-gzip")]
-    return ", ".join(kept) or None
 
 
 def build_upstream_headers(request: Request) -> list[tuple[str, str]]:
@@ -108,7 +114,7 @@ def build_upstream_headers(request: Request) -> list[tuple[str, str]]:
         if key in _FORWARD_DROP or key in connection_tokens:
             continue
         if key == "accept-encoding":
-            value = _forward_accept_encoding(value)
+            value = filter_accept_encoding(value)
             if value is None:
                 continue
         out.append((key, value))
@@ -166,29 +172,65 @@ def create_proxy_app(target: str, recorder: Recorder, *, timeout: float = 30.0) 
         started = time.perf_counter()
         try:
             upstream = await client().send(upstream_request, stream=True)
-            try:
-                raw = b"".join([chunk async for chunk in upstream.aiter_raw()])
-            finally:
-                await upstream.aclose()
         except httpx.HTTPError as exc:
             recorder.upstream_errors += 1
             return JSONResponse(
                 {"error": "api-shadow: upstream request failed", "target": target, "detail": str(exc)},
                 status_code=502,
             )
-        duration_ms = (time.perf_counter() - started) * 1000
 
-        recorder.record(req_record, stored_response(upstream, raw), duration_ms)
-
-        response = Response(content=raw, status_code=upstream.status_code)
         # Forward the original header bytes: re-encoding decoded strings would corrupt
         # (or crash on) non-ASCII values.
         raw_headers = [
             (k, v) for k, v in upstream.headers.raw if k.decode("latin-1").lower() not in HOP_BY_HOP
         ]
-        has_length = any(k == b"content-length" for k, _ in raw_headers)
-        if not has_length and upstream.status_code >= 200 and upstream.status_code not in (204, 304):
-            raw_headers.append((b"content-length", str(len(raw)).encode()))
+        has_length = any(k.lower() == b"content-length" for k, _ in raw_headers)
+        no_body = request.method == "HEAD" or upstream.status_code in (204, 304) or upstream.status_code < 200
+
+        if has_length or no_body:
+            # Sized response: read it, record it, send it.
+            try:
+                raw = b"".join([chunk async for chunk in upstream.aiter_raw()])
+            except httpx.HTTPError as exc:
+                recorder.upstream_errors += 1
+                return JSONResponse(
+                    {"error": "api-shadow: upstream response failed", "target": target, "detail": str(exc)},
+                    status_code=502,
+                )
+            finally:
+                await upstream.aclose()
+            recorder.record(req_record, stored_response(upstream, raw), (time.perf_counter() - started) * 1000)
+            response = Response(content=raw, status_code=upstream.status_code)
+            if not has_length and not no_body:
+                raw_headers.append((b"content-length", str(len(raw)).encode()))
+            response.raw_headers = raw_headers
+            return response
+
+        # Unsized response (chunked, server-sent events): stream each chunk to the client as
+        # it arrives, keep a copy, and record the exchange once the stream is complete.
+        async def relay():
+            chunks: list[bytes] = []
+            complete = False
+            try:
+                async for chunk in upstream.aiter_raw():
+                    chunks.append(chunk)
+                    yield chunk
+                complete = True
+            except httpx.HTTPError:
+                recorder.upstream_errors += 1
+            finally:
+                await upstream.aclose()
+                if complete:
+                    recorder.record(
+                        req_record,
+                        stored_response(upstream, b"".join(chunks)),
+                        (time.perf_counter() - started) * 1000,
+                        streamed=True,
+                    )
+                else:
+                    recorder.incomplete_streams += 1
+
+        response = StreamingResponse(relay(), status_code=upstream.status_code)
         response.raw_headers = raw_headers
         return response
 

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="300" viewBox="0 0 880 300" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="api-shadow records traffic against the old API, learns noise by replaying it twice, then replays it against the new API and reports a diff">
+<rect width="880" height="300" fill="#0d1117"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8b949e"/></marker></defs>
+<circle cx="42" cy="24" r="12" fill="#6e9bff"/><text x="42" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#0d1117">1</text>
+<text x="62" y="29" font-size="15" font-weight="600" fill="#e6edf3">record</text>
+<circle cx="342" cy="24" r="12" fill="#6e9bff"/><text x="342" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#0d1117">2</text>
+<text x="362" y="29" font-size="15" font-weight="600" fill="#e6edf3">calibrate</text>
+<circle cx="642" cy="24" r="12" fill="#6e9bff"/><text x="642" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#0d1117">3</text>
+<text x="662" y="29" font-size="15" font-weight="600" fill="#e6edf3">replay</text>
+<rect x="30" y="52" width="220" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="140.0" y="80" text-anchor="middle" font-size="16" font-weight="600" fill="#e6edf3">Real traffic</text>
+<text x="140.0" y="104" text-anchor="middle" font-size="13" fill="#8b949e">tests, frontend, curl</text>
+<text x="140.0" y="123" text-anchor="middle" font-size="13" fill="#8b949e">through the proxy :8100</text>
+<line x1="140" y1="148" x2="140" y2="182" stroke="#8b949e" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="30" y="184" width="220" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="140.0" y="212" text-anchor="middle" font-size="16" font-weight="600" fill="#e6edf3">Old API</text>
+<text x="140.0" y="236" text-anchor="middle" font-size="13" fill="#8b949e">e.g. Pydantic v1</text>
+<text x="140.0" y="255" text-anchor="middle" font-size="13" fill="#8b949e">responses saved to JSONL</text>
+<rect x="330" y="52" width="220" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="440.0" y="80" text-anchor="middle" font-size="16" font-weight="600" fill="#e6edf3">Replay twice on old API</text>
+<text x="440.0" y="104" text-anchor="middle" font-size="13" fill="#8b949e">anything that changes</text>
+<text x="440.0" y="123" text-anchor="middle" font-size="13" fill="#8b949e">between runs is noise</text>
+<line x1="250" y1="232" x2="330" y2="120" stroke="#8b949e" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="290.0" y="112" text-anchor="middle" font-size="12" fill="#8b949e">session.jsonl</text>
+<line x1="440" y1="148" x2="440" y2="182" stroke="#8b949e" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="330" y="184" width="220" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="440.0" y="212" text-anchor="middle" font-size="16" font-weight="600" fill="#e6edf3">Noise mask</text>
+<text x="440.0" y="236" text-anchor="middle" font-size="13" fill="#8b949e">timestamps, UUIDs, ids</text>
+<text x="440.0" y="255" text-anchor="middle" font-size="13" fill="#8b949e">scoped per route</text>
+<rect x="630" y="52" width="220" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="740.0" y="80" text-anchor="middle" font-size="16" font-weight="600" fill="#e6edf3">New API</text>
+<text x="740.0" y="104" text-anchor="middle" font-size="13" fill="#8b949e">the rewrite / migration</text>
+<text x="740.0" y="123" text-anchor="middle" font-size="13" fill="#8b949e">same recorded requests</text>
+<line x1="550" y1="232" x2="630" y2="120" stroke="#8b949e" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="590.0" y="112" text-anchor="middle" font-size="12" fill="#8b949e">mask</text>
+<line x1="740" y1="148" x2="740" y2="182" stroke="#8b949e" stroke-width="1.8" marker-end="url(#a)"/>
+<rect x="630" y="184" width="220" height="96" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="740" y="212" text-anchor="middle" font-size="16" font-weight="600" fill="#e6edf3">Path-based diff</text>
+<text x="740" y="238" text-anchor="middle" font-size="13" font-family="Cascadia Mono, Consolas, monospace" fill="#f76770">$.price  12.5 → "12.50"</text>
+<text x="740" y="260" text-anchor="middle" font-size="13" fill="#56d364">exit 0 = identical · 1 = changed</text>
+</svg>

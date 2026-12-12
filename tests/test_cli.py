@@ -175,3 +175,34 @@ def test_record_banner_shows_relative_session_path(tmp_path, monkeypatch):
     assert "recording demo" in result.output
     assert ".api-shadow/sessions/demo.jsonl" in result.output
     assert str(tmp_path) not in result.output
+
+
+def test_calibrate_cli_saves_unordered_arrays(tmp_path):
+    """--unordered-arrays on calibrate is stored in the mask, so a later replay inherits it."""
+    import json as _json
+
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    from api_shadow.store import Store
+
+    from .conftest import make_exchange, serve
+
+    st = Store.at(tmp_path / ".api-shadow")
+    st.ensure()
+    st.append("s", make_exchange(1, "GET", "/tags", 200, {"tags": ["a", "b"]}))
+    flip = {"n": 0}
+
+    async def tags(_request):
+        flip["n"] += 1
+        return JSONResponse({"tags": ["a", "b"] if flip["n"] % 2 else ["b", "a"]})
+
+    with serve(Starlette(routes=[Route("/tags", tags)])) as url:
+        r = CliRunner().invoke(app, ["--root", str(st.root), "calibrate", "-b", url, "-s", "s", "--unordered-arrays", "$.tags", "--json"])
+        assert r.exit_code == 0, r.output
+        assert st.load_mask("s")["unordered_arrays"] == ["$.tags"]
+        assert not any(p["path"] == "$.tags[*]" for p in st.load_mask("s")["paths"])
+        rep = CliRunner().invoke(app, ["--root", str(st.root), "replay", "-c", url, "-s", "s", "--json"])
+    assert rep.exit_code == 0, rep.output
+    assert _json.loads(rep.stdout)["summary"]["passed"] == 1

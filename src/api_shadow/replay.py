@@ -16,6 +16,7 @@ import httpx
 from .diff import DiffOptions, Finding, Mask, diff_responses, has_errors
 from .store import (
     encode_body,
+    filter_accept_encoding,
     header_first,
     iter_header_pairs,
     normalize_headers,
@@ -145,16 +146,6 @@ def select(exchanges: Iterable[Mapping[str, Any]], only: Sequence[str]) -> list[
 # =========================================================================== sending
 
 
-def _accept_encoding(value: str) -> str | None:
-    """Keep only codings we can always decode (gzip, deflate, identity)."""
-    kept = []
-    for token in value.split(","):
-        coding = token.split(";", 1)[0].strip().lower()
-        if coding in ("gzip", "deflate", "identity", "x-gzip"):
-            kept.append(token.strip())
-    return ", ".join(kept) or None
-
-
 def build_request_headers(
     recorded: Mapping[str, Any], overrides: Mapping[str, str | None]
 ) -> list[tuple[str, str]]:
@@ -166,7 +157,7 @@ def build_request_headers(
     out = []
     for name, value in pairs:
         if name == "accept-encoding":
-            value = _accept_encoding(value) or ""
+            value = filter_accept_encoding(value) or ""
             if not value:
                 continue
         out.append((name, value))
@@ -461,6 +452,14 @@ def replay(
         report.warnings.append(
             "session is not calibrated: timestamps, UUIDs and other per-request values will show up "
             f"as failures. Run `api-shadow calibrate --session {session} --baseline URL` first."
+        )
+    from .redact import redacted_headers_in
+
+    missing = sorted(redacted_headers_in(selected) - set(cfg.header_overrides))
+    if missing:
+        report.warnings.append(
+            f"request header(s) {', '.join(missing)} were redacted when recording; replay sends the "
+            "placeholder. Supply real values with --header 'name: value'."
         )
     if cfg.only and not selected:
         report.warnings.append(f"--only {cfg.only} matched no exchanges")

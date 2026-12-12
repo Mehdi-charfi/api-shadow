@@ -1,223 +1,114 @@
-# api-shadow
-
 <!-- mcp-name: io.github.Mehdi-charfi/api-shadow -->
 
-[![CI](https://github.com/Mehdi-charfi/api-shadow/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehdi-charfi/api-shadow/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
+<p align="center">
+  <a href="https://github.com/Mehdi-charfi/api-shadow">
+    <img src="https://raw.githubusercontent.com/Mehdi-charfi/api-shadow/main/docs/assets/logo.svg" width="128" height="128" alt="api-shadow logo">
+  </a>
+</p>
 
-**Record real HTTP traffic against your API. Rewrite the API (by hand or with AI). Replay every
-recorded request against the new version and get a precise, path-based diff of what changed, with
-noise auto-filtered.**
+<h1 align="center">api-shadow</h1>
 
-![api-shadow demo: record traffic, learn noise, replay against a Pydantic v2 migration and see exactly what changed](https://raw.githubusercontent.com/Mehdi-charfi/api-shadow/main/docs/demo.gif)
+<p align="center"><b>Prove your rewritten API behaves exactly like the old one. Record real traffic, replay it, diff every field. Local, deterministic, no account.</b></p>
 
-```
-✗ POST /customers  (ex_000009)  status 201 → 422  request now fails validation (e.g. a field that became required in Pydantic v2)
-  $.nickname  type_changed  null (null) → <missing>
-  $.detail    extra_key     <missing> → [{"input": {"name": "Elmer"}, "loc": ["body", "nickname"], ...
+<p align="center">
+  <a href="https://github.com/Mehdi-charfi/api-shadow/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Mehdi-charfi/api-shadow/ci.yml?branch=main&style=flat&colorA=111111&colorB=3a6df0&label=CI" alt="CI status"></a>
+  <a href="https://github.com/Mehdi-charfi/api-shadow/stargazers"><img src="https://img.shields.io/github/stars/Mehdi-charfi/api-shadow?style=flat&colorA=111111&colorB=3a6df0" alt="GitHub stars"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-3a6df0?style=flat&labelColor=111111" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/MCP-server-3a6df0?style=flat&labelColor=111111" alt="MCP server">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a6df0?style=flat&labelColor=111111" alt="MIT license"></a>
+</p>
 
-✗ GET /products/A1  (ex_000003)
-  $.price        type_changed   12.5 (float) → "12.50" (str)
-                 same value, now serialized as a string (Decimal/int -> str? check serializers)
-  $.launched_at  value_changed  "2026-01-01T09:00:00+00:00" → "2026-01-01T09:00:00Z"
-                 same instant, different datetime format (Z vs +00:00, precision?)
+> A reverse proxy records what your API really receives and returns. api-shadow replays those requests against the old version twice to learn what is noise (timestamps, UUIDs, request ids), then against the new version, and reports every real difference as a path: `$.price  type_changed  12.5 (float) → "12.50" (str)`. It exits `1` on any difference, so it works as a CI gate. It also ships an MCP server, so your AI agent can't call a migration "done" while anything differs.
 
-✗ 7 passed · 8 failed · 0 skipped
-```
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Mehdi-charfi/api-shadow/main/docs/demo.gif" width="880" alt="Terminal demo: record traffic against a Pydantic v1 app, learn noise, replay against the Pydantic v2 migration, see 8 contract changes, fix them and replay to 15 passed">
+</p>
 
-The first target is **FastAPI apps migrating from Pydantic v1 to v2**. That migration silently changes
-your API's wire format in ways type checkers and unit tests won't catch: `Decimal` becomes a string,
-`+00:00` becomes `Z`, and `Optional[X]` without a default becomes *required*. api-shadow catches
-them by checking your real traffic.
+**Contents:** [Why](#why) · [Install](#install) · [Quick start](#quick-start) · [What it catches](#what-it-catches) · [How it works](#how-it-works) · [AI agents (MCP)](#use-it-with-ai-coding-agents) · [CI](#use-it-in-ci) · [Commands](#commands) · [Security](#security-and-privacy) · [Roadmap](#roadmap)
 
-- **Deterministic.** api-shadow is the judge, not the player: no LLM calls, no randomness.
-- **Local only.** No accounts, no telemetry, no network calls except to your own servers.
-- **Honest.** Anything it can't verify (e.g. a `POST` without a reset command) is reported as
-  `SKIPPED` with a reason, never silently passed.
-- **Agent-ready.** Every command has `--json` output. There's a stdio MCP server so a coding agent
-  can verify its own migration.
-- **CI gate.** `replay` exits `0` when everything matches and `1` when anything differs.
+## Why
 
----
+Rewrites break APIs in ways type checkers and unit tests don't see: the code is "correct", but the bytes on the wire changed. Clients find out in production.
+
+- **Tested on real traffic.** Your tests check the cases you thought of. api-shadow replays what your users and frontend actually send.
+- **Noise is learned.** Replaying the old API twice shows which fields change on every call, so `updated_at` and `request_id` never cause false failures. There's nothing to configure by hand. The idea comes from Twitter's Diffy.
+- **Findings you can act on.** Every finding is a JSON path, a kind and a before/after value, and many come with a hint such as *same instant, different datetime format*.
+- **Honest.** It replays only safe methods unless you give it a reset command. Anything it can't verify is reported as `SKIPPED` with a reason, never silently passed. A run where nothing was compared fails.
+- **Built for agents.** It has `--json` everywhere, exit codes and a stdio MCP server, so a coding agent can migrate, replay, read the diff and fix it in a loop.
 
 ## Install
 
-```bash
-pip install api-shadow
-# latest from GitHub: pip install git+https://github.com/Mehdi-charfi/api-shadow
-# or, from a clone:
-pip install -e ".[dev]"
+```sh
+pip install api-shadow             # or: uv tool install api-shadow  /  pipx install api-shadow
+api-shadow --version
 ```
 
-Python 3.10+. Dependencies: `httpx`, `starlette`, `uvicorn`, `typer`, `rich` and the official `mcp` SDK.
+Python 3.10+, on Linux, macOS and Windows. It needs no service, daemon or account.
 
-## The 60-second story
+## Quick start
 
-```bash
-./examples/demo.sh
-```
+```sh
+# 1. record: put the proxy in front of the OLD api and send it real traffic
+api-shadow record --target http://localhost:8000 --port 8100 --session checkout --redact
+#    ...run your tests / frontend / curl against http://localhost:8100, then Ctrl+C
 
-The demo records traffic against [`examples/shop-v1`](examples/shop-v1/app.py) (FastAPI < 0.100,
-Pydantic v1). Then it replays that traffic against [`examples/shop-v2`](examples/shop-v2/app.py),
-the same app mechanically migrated to Pydantic v2 (`.dict()` → `.model_dump()`, `orm_mode` →
-`from_attributes`, `@validator` → `@field_validator`). The replay fails. The demo then applies the
-three fixes from [`app_fixed.py`](examples/shop-v2/app_fixed.py) and replays again, which passes.
-The first run creates two virtualenvs (uses `uv` when available).
-
-| Contract change found | Why it happened | Fix |
-|---|---|---|
-| `$.price` `12.5 (float) → "12.50" (str)` | Pydantic v2 serializes `Decimal` as a string | `PlainSerializer` returning a number |
-| `$.launched_at` `…+00:00 → …Z` | v2 writes UTC datetimes with `Z` | `PlainSerializer(lambda dt: dt.isoformat())` |
-| `POST /customers` `201 → 422` | v2: `Optional[str]` without a default is **required** | `nickname: Optional[str] = None` |
-
-## Usage
-
-### 1. Record
-
-```bash
-api-shadow record --target http://localhost:8000 --port 8100 --session checkout
-```
-
-This starts a reverse proxy on `:8100` that forwards every request to `--target`. Point your tests,
-frontend or `curl` at the proxy. Each exchange is appended to `.api-shadow/sessions/checkout.jsonl`.
-Press Ctrl+C to stop, and it prints a summary by method, route and status.
-
-> Recordings can contain secrets (tokens, cookies, PII). api-shadow writes a `.gitignore` inside
-> `.api-shadow/`, and you should add `.api-shadow/` to your own `.gitignore` as well.
-
-### 2. Calibrate (learn the noise)
-
-```bash
+# 2. calibrate: replay against the OLD api twice to learn what is noise
 api-shadow calibrate --baseline http://localhost:8000 --session checkout
-```
 
-This replays the session against the **old** server twice. Any path whose value differs between
-the recording, run A or run B is noise, such as timestamps, UUIDs, request ids or the `Date` header.
-Noise is *learned*, not hand-configured (the idea comes from Twitter's
-[Diffy](https://github.com/opendiffy/diffy)). The mask is saved to
-`.api-shadow/sessions/checkout.noise.json`.
-
-- Noise is **scoped to the route** it was seen on. A volatile `$.id` on `POST /orders` doesn't
-  hide a real change to `$.id` on `GET /users/{id}`.
-- The **status code is never noise**. If the baseline can't reproduce a recorded status, the
-  exchange is reported as *unstable* (fix your state with `--reset-cmd`).
-- Some paths differ from the recording but agree across both runs. These are flagged as probable
-  **state drift**, because the data changed since recording, which isn't the same as noise.
-
-### 3. Replay against the candidate
-
-```bash
+# 3. replay: run the same traffic against the NEW api
 api-shadow replay --candidate http://localhost:8001 --session checkout
+echo $?   # 0 = identical, 1 = something changed
 ```
 
-Exit code `0` means every replayed exchange matches. `1` means at least one failed. `2` means a
-usage or environment error, such as an unknown session, an unreachable server or a failing reset command.
+Stateful flows (POST, PUT, PATCH, DELETE) need a way to reset the database first: `--allow-unsafe --reset-cmd "python scripts/reset_db.py"`.
 
-| Flag | Meaning |
-|---|---|
-| `--json` | machine-readable report |
-| `--only GLOB` | only matching routes: `/orders/*` or `POST /orders*` (repeatable) |
-| `--fail-fast` | stop at the first failure |
-| `--allow-unsafe` | also replay `POST/PUT/PATCH/DELETE` |
-| `--reset-cmd "CMD"` | shell command run before the replay (restore a SQLite file, `pg_restore`, a seed script) |
-| `--reset-each` | run the reset command before **every** exchange (slow but correct) |
-| `--header "authorization: Bearer NEW"` | override a recorded header (`"name:"` removes it) |
-| `--unordered-arrays '$.items'` | compare that array as a multiset (wildcards allowed: `$.orders[*].lines`) |
-| `--strict-headers` | compare every response header, not just the meaningful ones |
-| `--strict` | treat warnings as failures |
-| `--i-know-this-is-not-local` | allow a candidate that isn't `localhost`/`127.0.0.1` |
+**Try the full story in ~30 seconds.** `./examples/demo.sh` records a FastAPI app on Pydantic v1 and replays it against [the same app mechanically migrated to v2](examples/shop-v2/app.py). It finds the contract changes, applies [the fixes](examples/shop-v2/app_fixed.py) and replays to green.
 
-### 4. Inspect and escape hatches
+## What it catches
 
-```bash
-api-shadow show                                      # list sessions
-api-shadow show --session checkout                   # list exchanges
-api-shadow show --session checkout --exchange ex_000042
-api-shadow ignore --session checkout --path '$.items[*].updated_at'
-api-shadow ignore --session checkout --path header:etag --route 'GET /orders/{id}'
-api-shadow ignore --session checkout --path '$.debug' --remove
-```
+These come from the Pydantic v1 → v2 demo. None were planted; they come from the migration itself:
 
-## How responses are compared
+| Change on the wire | Finding | Cause | Fix |
+| --- | --- | --- | --- |
+| `12.5` → `"12.50"` | `$.price type_changed` | v2 serializes `Decimal` as a string | `PlainSerializer` returning a number |
+| `…T09:00:00+00:00` → `…T09:00:00Z` | `$.launched_at value_changed` | v2 writes UTC as `Z` | `PlainSerializer(lambda d: d.isoformat())` |
+| `201` → `422` on `POST /customers` | `status_changed` | `Optional[str]` with no default is **required** in v2 | `nickname: Optional[str] = None` |
 
-The diff runs in this order. Every finding has a JSONPath-like path and a severity.
+The engine is general. It catches any change in status, headers or body:
 
-1. **Status code.** Any difference is an `error`.
-2. **Headers.** Only meaningful headers are compared, and any difference is an `error`:
-   - `content-type`: the media type only. A parameter change such as charset is a `warn`.
-   - `location`: local host and port are ignored.
-   - `cache-control` and `allow`: order-insensitive.
-   - `www-authenticate`
-   - `set-cookie`: cookie **names and attributes, never values**.
-   Everything else is ignored unless you pass `--strict-headers` (`Date` is never compared).
-3. **JSON body.** A deep, path-based diff (`$.items[0].price`). Object key order is ignored and
-   arrays are compared by index.
+| Kind | Severity | Example |
+| --- | --- | --- |
+| `status_changed` | error | `201 → 422` |
+| `type_changed` | error | `2 (int) → "2" (str)`, `null → <missing>` |
+| `value_changed` | error | `"value_error.missing" → "missing"` |
+| `missing_key` / `extra_key` | error / warn | a field disappeared / a new field appeared |
+| `array_length_changed` | error | `3 → 2 items` |
+| `number_format_changed` | warn | `1 → 1.0` |
+| `header_changed` / `cookie_changed` | error | `content-type`, `location`, `cache-control`, `allow`, `www-authenticate`, cookie names and attributes |
+| `body_changed` | error | text bodies compared exactly, binary bodies by SHA-256 |
 
-   | kind | severity | example |
-   |---|---|---|
-   | `type_changed` | error | `2 (int) → "2" (str)`, `null → <missing>` |
-   | `missing_key` | error | key present in the recording, absent now |
-   | `extra_key` | warn | new key |
-   | `value_changed` | error | `"value_error.missing" → "missing"` |
-   | `number_format_changed` | warn | `1 → 1.0` |
-   | `array_length_changed` | error | `3 → 2 items` |
-   | `missing_item` / `extra_item` | error | with `--unordered-arrays` |
+**It works with any HTTP API: FastAPI, Django, Flask, Express, NestJS, Next.js, Rails, Spring or Go.** The recorder is a plain reverse proxy and replay is plain HTTP. FastAPI and Pydantic get extra hints, but nothing in the engine depends on the framework.
 
-   Findings carry deterministic **hints** when the cause is recognizable. Examples: *same instant,
-   different datetime format*, *same value, now serialized as a string*, *key is now omitted
-   instead of null*.
-4. **Non-JSON bodies.** Text must match exactly. Binary bodies are compared by SHA-256.
+## How it works
 
-**Noise masks** store paths with array indices generalized to `[*]`, so a noisy `$.items[3].id`
-masks `$.items[*].id`. A masked path also masks everything below it. Use `.*` or `[*]` as
-wildcards, `header:<name>` for headers and `cookie:<name>` for cookies.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Mehdi-charfi/api-shadow/main/docs/assets/how-it-works-dark.svg">
+    <img src="https://raw.githubusercontent.com/Mehdi-charfi/api-shadow/main/docs/assets/how-it-works-light.svg" width="880" alt="Record real traffic against the old API, replay it twice to learn a noise mask, then replay it against the new API to get a path-based diff and an exit code">
+  </picture>
+</p>
 
-## State and safety
+**Record.** The proxy forwards every request and passes each response back to the client byte for byte. Sized responses are relayed whole. Chunked responses and server-sent events stream to the client live and are recorded once they complete. Bodies are stored decoded: gzip, deflate, brotli and zstd are all handled. Each exchange becomes one JSON line.
 
-- By default **only safe methods** (`GET`, `HEAD`, `OPTIONS`) are replayed. Everything else is
-  `SKIPPED (unsafe method; use --allow-unsafe with --reset-cmd)`.
-- `--reset-cmd` runs before the replay session and before each calibration run. `--reset-each`
-  runs it before every exchange.
-- `--allow-unsafe` without `--reset-cmd` prints a loud warning.
-- Replay uses the recorded headers as they are. **Expiring tokens will cause 401s.** Use
-  `--header "authorization: Bearer NEWTOKEN"`.
-- api-shadow **refuses** to replay against anything other than `localhost`, `*.localhost` or a
-  loopback IP unless you pass `--i-know-this-is-not-local`.
-- Replay never follows redirects and never keeps a cookie jar between requests.
+**Calibrate.** The session is replayed against the old API twice. Any path that differs between the recording, run 1 and run 2 goes into the noise mask, which has these rules:
+- Noise is **scoped to the route** it was seen on, so a volatile `$.id` on `POST /orders` doesn't hide a real change to `$.id` on `GET /users/{id}`.
+- A **status code is never noise**. An exchange whose status the old API can't reproduce is reported as *unstable* and contributes nothing to the mask.
+- Paths that changed since recording but are stable across runs are flagged as likely **state drift**.
 
-## MCP server (for coding agents)
+**Replay.** Every exchange is sent to the new API, compared to the recording, and filtered through the mask. The comparison is ordered: status, then meaningful headers, then a deep JSON diff. Object key order is ignored. Arrays are compared by index, or as multisets with `--unordered-arrays`. The JSON parser keeps every number exactly: if a value can't round-trip as a float, the body is compared as exact text, so no precision is lost silently.
 
-```bash
-api-shadow mcp                       # stdio server
-```
-
-| Tool | Args | Returns |
-|---|---|---|
-| `list_sessions` | none | names, exchange counts, whether each is calibrated |
-| `run_replay` | `session`, `candidate_url`, `only?` | summary and the first 20 failures, compact |
-| `get_exchange_diff` | `session`, `exchange_id`, `candidate_url?` | full diff, the recorded request and a `curl` line to reproduce it |
-
-Every tool description tells the agent: *"Run this after modifying API code. A migration is not done
-until run_replay returns 0 failures. Do not edit the recordings or noise mask to make tests pass."*
-
-The human sets safety options when starting the server, never the agent. An agent can't make
-api-shadow run shell commands:
-
-```bash
-# Claude Code
-claude mcp add api-shadow -- api-shadow mcp --allow-unsafe --reset-cmd "python scripts/reset_db.py"
-```
-
-```json
-{
-  "mcpServers": {
-    "api-shadow": { "command": "api-shadow", "args": ["mcp", "--root", "/abs/path/to/project/.api-shadow"] }
-  }
-}
-```
-
-## Storage format
+<details>
+<summary><b>Storage format</b></summary>
 
 `.api-shadow/sessions/NAME.jsonl` holds one exchange per line:
 
@@ -227,7 +118,7 @@ claude mcp add api-shadow -- api-shadow mcp --allow-unsafe --reset-cmd "python s
   "recorded_at": "2026-12-11T10:00:00.000Z",
   "request": {
     "method": "POST", "path": "/orders", "query": "expand=items",
-    "headers": {"content-type": "application/json", "authorization": "Bearer ..."},
+    "headers": {"content-type": "application/json", "authorization": "[REDACTED]"},
     "body": {"encoding": "json", "data": {"sku": "A1", "qty": "2"}}
   },
   "response": {
@@ -240,38 +131,99 @@ claude mcp add api-shadow -- api-shadow mcp --allow-unsafe --reset-cmd "python s
 ```
 
 - `body.encoding` is one of `json`, `text`, `base64` or `empty`.
-- Header names are lowercased and hop-by-hop headers are dropped. A repeated header (usually
-  `set-cookie`) is stored as a list.
-- Bodies are stored **decoded**: gzip and deflate are undone, and `content-encoding` and
-  `content-length` are dropped.
+- Header names are lowercase and hop-by-hop headers are dropped. A repeated header such as `set-cookie` is stored as a list.
+- The noise mask lives next to the session in `NAME.noise.json`. It is plain JSON you can review in a pull request.
 
-## Limitations (v0.1)
+</details>
 
-- The proxy **buffers** whole responses. Streaming responses (SSE, chunked downloads) reach the
-  client all at once, so it's fine for recording but not for latency-sensitive clients.
-- The proxy asks upstream only for `gzip`/`deflate`, because it can't decode `br`/`zstd` for storage.
-- There's no production traffic capture, PII scrubbing, WebSockets, gRPC, streaming diff, web UI or
-  outbound-call recording. Express and Next.js aren't supported yet.
-- `api-shadow setup`, which will write MCP config for Claude Code, Cursor and Antigravity, is planned for v0.2.
+## Use it with AI coding agents
+
+```sh
+api-shadow setup        # writes the MCP config for Claude Code, Cursor and Antigravity in this project
+```
+
+This writes or merges `.mcp.json` (Claude Code), `.cursor/mcp.json` (Cursor) and `.agents/mcp_config.json` (Antigravity). Your other servers are kept, and running it again changes nothing. Add `--dry-run` to preview the changes, or `--client claude` to target one tool.
+
+Then ask your agent:
+
+```text
+Migrate this FastAPI app to Pydantic v2. Use api-shadow's run_replay against http://localhost:8001 on session "checkout" and keep fixing until it returns 0 failures.
+```
+
+| Tool | Args | Returns |
+| --- | --- | --- |
+| `list_sessions` | none | sessions, exchange counts, whether each is calibrated |
+| `run_replay` | `session`, `candidate_url`, `only?` | summary and the first 20 failures, compact |
+| `get_exchange_diff` | `session`, `exchange_id`, `candidate_url?` | the full diff, the recorded request and a `curl` line to reproduce it |
+
+Every tool description tells the agent that a migration isn't done until `run_replay` returns 0 failures, and that it must not edit the recordings or the noise mask to make tests pass. Safety options such as `--allow-unsafe` and `--reset-cmd` are set by you in `setup`, never by the agent, so an agent can't make api-shadow run shell commands.
+
+## Use it in CI
+
+Commit a redacted session and its noise mask, then gate pull requests on them:
+
+```sh
+api-shadow --root tests/shadow record --target http://localhost:8000 --session main --redact --redact-field '$.email'
+api-shadow --root tests/shadow calibrate --baseline http://localhost:8000 --session main
+git add tests/shadow
+```
+
+```yaml
+# .github/workflows/api-shadow.yml (excerpt)
+- run: pip install api-shadow
+- run: uvicorn app.main:app --port 8001 &          # the PR's version of the API
+- run: api-shadow --root tests/shadow replay --candidate http://localhost:8001 --session main
+```
+
+Add `--json` to get a machine-readable report and `--fail-fast` to stop at the first failure. The exit codes are `0` for identical, `1` for a difference, and `2` for a usage or environment error.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `api-shadow record --target URL --session NAME` | Recording reverse proxy (`--port`, `--redact`, `--redact-header`, `--redact-field`) |
+| `api-shadow calibrate --baseline URL --session NAME` | Learn the noise mask from the old API (`--runs`, `--unordered-arrays`, `--only`) |
+| `api-shadow replay --candidate URL --session NAME` | Replay and diff; exit `0`/`1` (`--json`, `--only GLOB`, `--fail-fast`, `--strict`, `--strict-headers`) |
+| `api-shadow show [--session NAME] [--exchange ID]` | List sessions or exchanges, or print one exchange in full |
+| `api-shadow ignore --session NAME --path '$.items[*].etag'` | Add or remove (`--remove`) a mask path, optionally for one `--route` |
+| `api-shadow setup` | Register the MCP server with Claude Code, Cursor and Antigravity |
+| `api-shadow mcp` | Run the stdio MCP server |
+
+Options shared by `calibrate` and `replay`:
+- `--allow-unsafe` replays POST, PUT, PATCH and DELETE.
+- `--reset-cmd "CMD"` runs before each run.
+- `--reset-each` runs the reset before every exchange.
+- `--header "authorization: Bearer NEW"` overrides a recorded header.
+- `--i-know-this-is-not-local` allows a target other than localhost.
+
+## Security and privacy
+
+- **Local only.** It makes no telemetry or network calls to anyone but your own servers, and needs no account.
+- **Secrets stay out of recordings.** `--redact` strips `authorization`, cookies and API-key headers before anything is written. Cookie names and attributes are kept, so cookie diffs still work. `--redact-field '$.password'` removes JSON fields from requests and responses, and redacted response fields are added to the mask automatically. Replay warns you if it is about to send a redacted header, and `--header` supplies a fresh value.
+- **Safe by default.**
+  - Only GET, HEAD and OPTIONS are replayed unless you opt in.
+  - It refuses non-localhost targets unless you pass `--i-know-this-is-not-local`.
+  - It never follows redirects and never keeps a cookie jar between requests.
+- **Kept out of git.** `.api-shadow/` writes its own `.gitignore`, so a recording is never committed by accident.
+
+## Roadmap
+
+- HTML report for sharing a replay result with your team
+- Traffic sampling from staging and production, with PII rules
+- WebSocket and gRPC recording
+- Framework-aware hints beyond Pydantic (Django REST Framework, Express, Rails)
+
+Ideas and pull requests are welcome. Start with a [good first issue](https://github.com/Mehdi-charfi/api-shadow/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 ## Development
 
-```bash
+```sh
+git clone https://github.com/Mehdi-charfi/api-shadow && cd api-shadow
 pip install -e ".[dev]"
-pytest              # ~180 tests: diff engine, proxy, replay/calibrate against in-process FastAPI apps, MCP, CLI
+pytest              # 200+ tests: diff engine, proxy, streaming, replay and calibration against real FastAPI apps, MCP, CLI
 ruff check src tests
 ```
 
-The code layout is `src/api_shadow/`:
-- `cli.py`
-- `proxy.py` (record)
-- `store.py` (JSONL I/O and body encoding)
-- `replay.py` (sending, safety and reset)
-- `diff.py` (pure diff engine and noise mask)
-- `calibrate.py`
-- `report.py` (rich and JSON output)
-- `mcp_server.py`
-
 ## License
 
-MIT
+[MIT](LICENSE). Contributions are accepted under the same license.

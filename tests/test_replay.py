@@ -220,9 +220,9 @@ def test_parse_header_override():
 
 def test_build_request_headers_drops_hop_and_unsupported_encodings():
     pairs = build_request_headers(
-        {"host": "old:8000", "content-length": "3", "accept-encoding": "br, gzip", "x-a": "1"}, {}
+        {"host": "old:8000", "content-length": "3", "accept-encoding": "compress, br, zstd, gzip", "x-a": "1"}, {}
     )
-    assert pairs == [("accept-encoding", "gzip"), ("x-a", "1")]
+    assert pairs == [("accept-encoding", "br, zstd, gzip"), ("x-a", "1")]
 
 
 # =========================================================================== M5 localhost guard
