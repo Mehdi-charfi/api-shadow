@@ -13,3 +13,6 @@ examples/.venv-v2/
 examples/.api-shadow/
 examples/data/*
 !examples/data/.gitignore
+node_modules/
+.api-shadow/
+*.log
