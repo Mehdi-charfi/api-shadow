@@ -165,15 +165,19 @@ def render_calibration(console: Console, result: Mapping[str, Any], mask_path: s
             title=f"{len(noisy)} noisy path(s) learned on {len({e['scope'] for e in noisy})} route(s)",
             title_justify="left", box=None, pad_edge=False,
         )
-        table.add_column("path", style="bold")
-        table.add_column("routes", style="cyan")
-        table.add_column("example", style="dim", overflow="ellipsis", no_wrap=True, max_width=70)
+        rows = []
         for path, entries in grouped.items():
             scopes = [e["scope"] for e in entries]
             routes = ", ".join(scopes) if len(scopes) <= 2 else f"{len(scopes)} routes"
-            drift = " (drift?)" if any(e.get("note") for e in entries) else ""
+            if any(e.get("note") for e in entries):
+                routes += " (drift?)"
             example = entries[0].get("example") or ["", ""]
-            table.add_row(escape(path), escape(routes + drift), escape(f"{example[0]} {ARROW} {example[1]}"))
+            rows.append((path, routes, f"{example[0]} {ARROW} {example[1]}"))
+        table.add_column("path", style="bold", no_wrap=True, min_width=max(len(r[0]) for r in rows))
+        table.add_column("routes", style="cyan", no_wrap=True, min_width=max(len(r[1]) for r in rows))
+        table.add_column("example", style="dim", overflow="ellipsis", no_wrap=True, max_width=70)
+        for path, routes, example in rows:
+            table.add_row(escape(path), escape(routes), escape(example))
         console.print(table, soft_wrap=False)
     else:
         console.print("No noise detected: every response was identical across runs.")

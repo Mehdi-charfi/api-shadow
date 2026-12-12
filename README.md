@@ -8,6 +8,8 @@
 recorded request against the new version and get a precise, path-based diff of what changed, with
 noise auto-filtered.**
 
+![api-shadow demo: record traffic, learn noise, replay against a Pydantic v2 migration and see exactly what changed](docs/demo.gif)
+
 ```
 ✗ POST /customers  (ex_000009)  status 201 → 422  request now fails validation (e.g. a field that became required in Pydantic v2)
   $.nickname  type_changed  null (null) → <missing>
