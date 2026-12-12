@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Mehdi-charfi/api-shadow",
+  "title": "api-shadow",
+  "description": "Replay recorded HTTP traffic against a rewritten API and get a precise, noise-filtered diff.",
+  "repository": {
+    "url": "https://github.com/Mehdi-charfi/api-shadow",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "api-shadow",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "mcp" }]
+    }
+  ]
+}

@@ -58,3 +58,6 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["E501", "B008", "B905"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["docs/", ".github/", "server.json"]

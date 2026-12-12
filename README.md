@@ -1,5 +1,7 @@
 # api-shadow
 
+<!-- mcp-name: io.github.Mehdi-charfi/api-shadow -->
+
 [![CI](https://github.com/Mehdi-charfi/api-shadow/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehdi-charfi/api-shadow/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -8,7 +10,7 @@
 recorded request against the new version and get a precise, path-based diff of what changed, with
 noise auto-filtered.**
 
-![api-shadow demo: record traffic, learn noise, replay against a Pydantic v2 migration and see exactly what changed](docs/demo.gif)
+![api-shadow demo: record traffic, learn noise, replay against a Pydantic v2 migration and see exactly what changed](https://raw.githubusercontent.com/Mehdi-charfi/api-shadow/main/docs/demo.gif)
 
 ```
 ✗ POST /customers  (ex_000009)  status 201 → 422  request now fails validation (e.g. a field that became required in Pydantic v2)
