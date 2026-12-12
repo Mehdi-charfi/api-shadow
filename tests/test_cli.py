@@ -1,0 +1,147 @@
+"""CLI behaviour: exit codes, --json output, ignore/show commands."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from typer.testing import CliRunner
+
+from api_shadow.cli import app
+
+from .apps import make_shop, write_reset_script
+from .conftest import make_exchange, serve
+
+runner = CliRunner()
+
+PRODUCT_V1 = {"sku": "A1", "name": "Anvil", "price": 12.5, "launched_at": "2026-01-01T09:00:00+00:00", "tags": ["iron", "heavy"]}
+
+
+@pytest.fixture
+def root(store):
+    store.append("shop", make_exchange(1, "GET", "/products/A1", 200, PRODUCT_V1))
+    store.append("shop", make_exchange(2, "GET", "/customers/7", 200, {"id": 7, "name": "Wile", "nickname": None}))
+    store.append("shop", make_exchange(3, "POST", "/orders", 201, {"id": 1}, req_body={"sku": "A1", "qty": "2"}))
+    return str(store.root)
+
+
+def run(root, *args):
+    return runner.invoke(app, ["--root", root, *args])
+
+
+def test_replay_exit_1_and_json(root, tmp_path):
+    with serve(make_shop(2, tmp_path / "s.json")) as url:
+        result = run(root, "replay", "--candidate", url, "--session", "shop", "--json")
+    assert result.exit_code == 1, result.output
+    data = json.loads(result.stdout)
+    assert data["summary"]["failed"] == 2 and data["summary"]["skipped"] == 1
+    assert data["exit_code"] == 1
+
+
+def test_replay_exit_0_on_match(root, tmp_path):
+    with serve(make_shop(1, tmp_path / "s.json")) as url:
+        result = run(root, "replay", "-c", url, "-s", "shop")
+    assert result.exit_code == 0, result.output
+    assert "2 passed · 0 failed · 1 skipped" in result.stdout
+    assert "SKIPPED 1: unsafe method; use --allow-unsafe with --reset-cmd" in result.stdout
+
+
+def test_replay_text_output_lists_findings(root, tmp_path):
+    with serve(make_shop(2, tmp_path / "s.json")) as url:
+        result = run(root, "replay", "-c", url, "-s", "shop")
+    out = result.stdout
+    assert "GET /products/A1  (ex_000001)" in out
+    assert "$.price" in out and "type_changed" in out
+    assert "$.nickname" in out
+
+
+def test_replay_refuses_remote(root):
+    result = run(root, "replay", "-c", "https://example.com", "-s", "shop", "--json")
+    assert result.exit_code == 2
+    assert "non-local" in json.loads(result.stdout)["error"]
+
+
+def test_replay_missing_session_is_exit_2(root):
+    result = run(root, "replay", "-c", "http://localhost:1", "-s", "ghost")
+    assert result.exit_code == 2
+    assert "not found" in result.output
+
+
+def test_replay_unreachable_candidate_is_exit_2(root):
+    result = run(root, "replay", "-c", "http://127.0.0.1:1", "-s", "shop")
+    assert result.exit_code == 2
+    assert "cannot connect" in result.output
+
+
+def test_strict_turns_warnings_into_failures(store, tmp_path):
+    store.append("w", make_exchange(1, "GET", "/customers/7", 200, {"id": 7, "name": "Wile"}))
+    with serve(make_shop(1, tmp_path / "s.json")) as url:
+        lax = run(str(store.root), "replay", "-c", url, "-s", "w")
+        strict = run(str(store.root), "replay", "-c", url, "-s", "w", "--strict")
+    assert lax.exit_code == 0 and "1 warnings" in lax.stdout
+    assert strict.exit_code == 1
+
+
+def test_calibrate_command_writes_mask(root, tmp_path):
+    state = tmp_path / "s.json"
+    reset = write_reset_script(state)
+    with serve(make_shop(1, state)) as url:
+        result = run(root, "calibrate", "-b", url, "-s", "shop", "--reset-cmd", reset, "--json")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["calibrated_exchanges"] == 2
+    assert any(e["path"] == "header:x-request-id" for e in data["noisy_paths"])
+    assert run(root, "show", "--json").exit_code == 0
+    sessions = json.loads(run(root, "show", "--json").stdout)["sessions"]
+    assert sessions[0]["calibrated"] is True
+
+
+def test_ignore_add_scope_and_remove(root):
+    result = run(root, "ignore", "-s", "shop", "--path", "$.items[3].updated_at", "--path", "Header:ETag", "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["paths"] == ["$.items[*].updated_at", "header:etag"]
+    scoped = run(root, "ignore", "-s", "shop", "--path", "$.id", "--route", "post /orders", "--json")
+    assert json.loads(scoped.stdout)["scope"] == "POST /orders"
+    again = run(root, "ignore", "-s", "shop", "--path", "header:etag", "--json")
+    assert json.loads(again.stdout)["paths"] == []  # idempotent
+    removed = run(root, "ignore", "-s", "shop", "--path", "header:etag", "--remove", "--json")
+    assert json.loads(removed.stdout)["paths"] == ["header:etag"]
+
+
+def test_ignore_makes_replay_pass(root, tmp_path):
+    run(root, "ignore", "-s", "shop", "--path", "$.price", "--path", "$.launched_at", "--path", "$.nickname")
+    with serve(make_shop(2, tmp_path / "s.json")) as url:
+        result = run(root, "replay", "-c", url, "-s", "shop")
+    assert result.exit_code == 0, result.stdout
+
+
+def test_ignore_rejects_status_and_bad_paths(root):
+    assert run(root, "ignore", "-s", "shop", "--path", "status").exit_code == 2
+    assert run(root, "ignore", "-s", "shop", "--path", "items.x").exit_code == 2
+    assert run(root, "ignore", "-s", "ghost", "--path", "$.x").exit_code == 2
+
+
+def test_show_list_and_exchange(root):
+    listing = run(root, "show", "-s", "shop", "--json")
+    data = json.loads(listing.stdout)
+    assert [e["id"] for e in data["exchanges"]] == ["ex_000001", "ex_000002", "ex_000003"]
+    one = json.loads(run(root, "show", "-s", "shop", "-e", "ex_000003", "--json").stdout)
+    assert one["request"]["body"]["data"] == {"sku": "A1", "qty": "2"}
+    assert run(root, "show", "-s", "shop", "-e", "ex_9").exit_code == 2
+    text = run(root, "show", "-s", "shop")
+    assert "/customers/7" in text.stdout
+
+
+def test_show_without_sessions(tmp_path):
+    result = run(str(tmp_path / "empty"), "show")
+    assert result.exit_code == 0 and "No sessions yet" in result.stdout
+
+
+def test_bad_header_override(root):
+    result = run(root, "replay", "-c", "http://localhost:1", "-s", "shop", "--header", "oops")
+    assert result.exit_code == 2
+
+
+def test_version():
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0 and "api-shadow" in result.stdout

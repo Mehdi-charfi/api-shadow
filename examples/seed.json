@@ -1,0 +1,13 @@
+{
+  "next_ids": {"customers": 3, "orders": 1},
+  "products": {
+    "A1": {"sku": "A1", "name": "Anvil", "price": "12.50", "launched_at": "2026-01-01T09:00:00+00:00", "tags": ["iron", "heavy"]},
+    "B2": {"sku": "B2", "name": "Rocket skates", "price": "30", "launched_at": "2026-03-15T12:30:00+00:00", "tags": []},
+    "C3": {"sku": "C3", "name": "Bird seed", "price": "0.99", "launched_at": "2025-11-02T08:00:00+00:00", "tags": ["bait"]}
+  },
+  "customers": {
+    "1": {"id": 1, "name": "Wile E.", "nickname": "Coyote"},
+    "2": {"id": 2, "name": "Road Runner", "nickname": null}
+  },
+  "orders": {}
+}

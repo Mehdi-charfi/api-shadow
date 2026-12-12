@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "api-shadow"
+version = "0.1.0"
+description = "Record real HTTP traffic against your API, rewrite it, replay every request against the new version and get a precise, noise-filtered diff."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "api-shadow contributors" }]
+keywords = ["api", "testing", "regression", "replay", "diff", "fastapi", "pydantic", "migration", "mcp"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Framework :: FastAPI",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Testing",
+]
+dependencies = [
+  "httpx>=0.25",
+  "starlette>=0.27",
+  "uvicorn>=0.23",
+  "typer>=0.9",
+  "rich>=13",
+  "mcp>=1.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "fastapi>=0.100", "ruff>=0.4"]
+
+[project.scripts]
+api-shadow = "api_shadow.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Mehdi-charfi/api-shadow"
+Issues = "https://github.com/Mehdi-charfi/api-shadow/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/api_shadow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008", "B905"]

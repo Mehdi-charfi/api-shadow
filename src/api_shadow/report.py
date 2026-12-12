@@ -1,0 +1,256 @@
+"""Terminal (rich) and JSON rendering. No logic that changes results lives here."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from rich.console import Console
+from rich.markup import escape
+from rich.table import Table
+
+from .diff import MISSING, Finding, json_type, short_repr
+from .replay import ERRORED, FAILED, PASSED, SKIPPED, ExchangeResult, ReplayReport
+
+
+def _can_encode(text: str) -> bool:
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        return False
+    return True
+
+
+UNICODE = CROSS = CHECK = ARROW = DOT = ""
+
+
+def refresh_glyphs() -> None:
+    """Pick Unicode or ASCII glyphs for the current stdout encoding."""
+    global UNICODE, CROSS, CHECK, ARROW, DOT
+    UNICODE = _can_encode("✗✓→·…")
+    CROSS = "✗" if UNICODE else "x"
+    CHECK = "✓" if UNICODE else "ok"
+    ARROW = "→" if UNICODE else "->"
+    DOT = "·" if UNICODE else "|"
+
+
+refresh_glyphs()
+
+
+def make_console(stderr: bool = False) -> Console:
+    # soft_wrap: never hard-wrap finding lines (they are meant to be grepped and pasted).
+    console = Console(stderr=stderr, highlight=False, soft_wrap=True)
+    if not console.is_terminal:  # CI logs and pipes: do not squeeze tables into 80 columns
+        console = Console(stderr=stderr, highlight=False, soft_wrap=True, width=140)
+    return console
+
+
+def print_json(data: Any) -> None:
+    sys.stdout.write(json.dumps(data, indent=2, ensure_ascii=not UNICODE, default=str) + "\n")
+    sys.stdout.flush()
+
+
+# =========================================================================== findings
+
+
+def format_value(value: Any, with_type: bool) -> str:
+    if value is MISSING:
+        return "<missing>"
+    text = short_repr(value, 60)
+    if with_type:
+        return f"{text} ({json_type(value)})"
+    return text
+
+
+def format_change(f: Finding) -> str:
+    with_type = f.kind in ("type_changed", "number_format_changed")
+    if f.kind in ("missing_key", "cookie_missing", "header_missing", "missing_item"):
+        return f"{format_value(f.expected, with_type)} {ARROW} <missing>"
+    if f.kind in ("extra_key", "cookie_extra", "header_extra", "extra_item"):
+        return f"<missing> {ARROW} {format_value(f.actual, with_type)}"
+    return f"{format_value(f.expected, with_type)} {ARROW} {format_value(f.actual, with_type)}"
+
+
+def render_findings(console: Console, findings: Iterable[Finding], indent: str = "  ") -> None:
+    items = list(findings)
+    if not items:
+        return
+    path_w = min(max(len(f.path) for f in items), 48)
+    kind_w = max(len(f.kind) for f in items)
+    for f in items:
+        style = "red" if f.is_error else "yellow"
+        line = (
+            f"{indent}{escape(f.path.ljust(path_w))}  [{style}]{f.kind.ljust(kind_w)}[/{style}]  "
+            f"{escape(format_change(f))}"
+        )
+        console.print(line)
+        if f.hint:
+            console.print(f"{indent}{' ' * path_w}  [dim]{escape(f.hint)}[/dim]")
+
+
+def render_result(console: Console, r: ExchangeResult) -> None:
+    if r.outcome == ERRORED:
+        console.print(f"[red]{CROSS}[/red] [bold]{r.method} {escape(r.path)}[/bold]  ({r.id})")
+        console.print(f"  [red]error[/red]  {escape(r.reason or '')}")
+        return
+    mark = f"[red]{CROSS}[/red]" if r.outcome == FAILED else "[yellow]![/yellow]"
+    status = ""
+    status_finding = next((f for f in r.findings if f.path == "status"), None)
+    if status_finding is not None:
+        status = f"  [red]status {r.expected_status} {ARROW} {r.actual_status}[/red]"
+        if status_finding.hint:
+            status += f"  [dim]{escape(status_finding.hint)}[/dim]"
+    console.print(f"{mark} [bold]{r.method} {escape(r.path)}[/bold]  ({r.id}){status}")
+    render_findings(console, [f for f in r.findings if f.path != "status"])
+
+
+# =========================================================================== replay
+
+
+def render_replay(console: Console, report: ReplayReport, *, verbose: bool = False) -> None:
+    for w in report.warnings:
+        console.print(f"[yellow]warning:[/yellow] {escape(w)}")
+    if report.warnings:
+        console.print()
+
+    failures = report.failures()
+    for r in failures:
+        render_result(console, r)
+        console.print()
+
+    if verbose:
+        for r in report.results:
+            if r.outcome == PASSED and r.warnings:
+                render_result(console, r)
+                console.print()
+
+    skipped: dict[str, list[ExchangeResult]] = {}
+    for r in report.results:
+        if r.outcome == SKIPPED:
+            skipped.setdefault(r.reason or "skipped", []).append(r)
+    for reason, items in skipped.items():
+        ids = ", ".join(i.id for i in items[:5]) + (" ..." if len(items) > 5 else "")
+        console.print(f"[dim]SKIPPED {len(items)}: {escape(reason)} ({ids})[/dim]")
+    if skipped:
+        console.print()
+
+    color = "green" if report.ok else "red"
+    icon = CHECK if report.ok else CROSS
+    line = report.summary_line().replace(" · ", f" {DOT} ")
+    console.print(f"[{color}]{icon}[/{color}] [bold]{escape(line)}[/bold]")
+    if report.ok and report.warning_count and not verbose:
+        console.print("[dim]  (warnings do not fail the run; use --verbose to list them)[/dim]")
+
+
+def render_calibration(console: Console, result: Mapping[str, Any], mask_path: str) -> None:
+    noisy = result["noisy_paths"]
+    console.print(
+        f"[bold]Calibrated {result['calibrated_exchanges']} exchange(s)[/bold] over "
+        f"{result['runs']} baseline runs against {escape(result['baseline'])}"
+    )
+    for reason, n in result["skipped_by_reason"].items():
+        console.print(f"[dim]SKIPPED {n}: {escape(reason)}[/dim]")
+    for ex_id, reason in result["errors"].items():
+        console.print(f"[red]error[/red] {ex_id}: {escape(reason)}")
+    for ex_id, reason in result["unstable"].items():
+        console.print(f"[yellow]unstable[/yellow] {ex_id}: {escape(reason)}")
+    if noisy:
+        grouped: dict[str, list[Mapping[str, Any]]] = {}
+        for entry in noisy:
+            grouped.setdefault(entry["path"], []).append(entry)
+        table = Table(
+            title=f"{len(noisy)} noisy path(s) learned on {len({e['scope'] for e in noisy})} route(s)",
+            title_justify="left", box=None, pad_edge=False,
+        )
+        table.add_column("path", style="bold")
+        table.add_column("routes", style="cyan")
+        table.add_column("example", style="dim", overflow="ellipsis", no_wrap=True, max_width=70)
+        for path, entries in grouped.items():
+            scopes = [e["scope"] for e in entries]
+            routes = ", ".join(scopes) if len(scopes) <= 2 else f"{len(scopes)} routes"
+            drift = " (drift?)" if any(e.get("note") for e in entries) else ""
+            example = entries[0].get("example") or ["", ""]
+            table.add_row(escape(path), escape(routes + drift), escape(f"{example[0]} {ARROW} {example[1]}"))
+        console.print(table, soft_wrap=False)
+    else:
+        console.print("No noise detected: every response was identical across runs.")
+    for w in result["warnings"]:
+        console.print(f"[yellow]warning:[/yellow] {escape(w)}")
+    console.print(f"Noise mask saved to [bold]{escape(mask_path)}[/bold]")
+
+
+# =========================================================================== show
+
+
+def render_sessions(console: Console, sessions: list[Mapping[str, Any]]) -> None:
+    if not sessions:
+        console.print("No sessions yet. Record one with `api-shadow record --target URL --session NAME`.")
+        return
+    table = Table(box=None, pad_edge=False)
+    for col in ("session", "exchanges", "calibrated", "noise paths"):
+        table.add_column(col)
+    for s in sessions:
+        table.add_row(s["name"], str(s["exchanges"]), "yes" if s["calibrated"] else "no", str(s["noise_paths"]))
+    console.print(table, soft_wrap=False)
+
+
+def render_exchange_list(console: Console, exchanges: list[Mapping[str, Any]]) -> None:
+    table = Table(box=None, pad_edge=False)
+    for col in ("id", "method", "path", "status", "ms"):
+        table.add_column(col)
+    for ex in exchanges:
+        req, resp = ex["request"], ex["response"]
+        path = req.get("path", "/") + (("?" + req["query"]) if req.get("query") else "")
+        table.add_row(
+            ex.get("id", "?"), req.get("method", "?"), escape(path), str(resp.get("status")),
+            f"{ex.get('duration_ms', '')}",
+        )
+    console.print(table, soft_wrap=False)
+    console.print(f"[dim]{len(exchanges)} exchange(s)[/dim]")
+
+
+def render_exchange(console: Console, exchange: Mapping[str, Any]) -> None:
+    from rich.syntax import Syntax
+
+    text = json.dumps(exchange, indent=2, ensure_ascii=False)
+    console.print(Syntax(text, "json", word_wrap=True, theme="ansi_dark"))
+
+
+def render_record_summary(console: Console, summary: Mapping[str, Any]) -> None:
+    console.print()
+    console.print(f"[bold]Recorded {summary['recorded']} exchange(s)[/bold] into session {summary['session']!r}")
+    if summary.get("upstream_errors"):
+        console.print(f"[yellow]{summary['upstream_errors']} request(s) failed upstream and were not recorded[/yellow]")
+    for title, key in (("method", "by_method"), ("route", "by_route"), ("status", "by_status")):
+        data = summary.get(key) or {}
+        if not data:
+            continue
+        table = Table(title=f"by {title}", title_justify="left", box=None, pad_edge=False)
+        table.add_column(title)
+        table.add_column("count", justify="right")
+        for k, v in data.items():
+            table.add_row(escape(str(k)), str(v))
+        console.print(table, soft_wrap=False)
+
+
+__all__ = [
+    "ARROW",
+    "CROSS",
+    "ERRORED",
+    "FAILED",
+    "PASSED",
+    "SKIPPED",
+    "format_change",
+    "make_console",
+    "print_json",
+    "render_calibration",
+    "render_exchange",
+    "render_exchange_list",
+    "render_findings",
+    "render_record_summary",
+    "render_replay",
+    "render_sessions",
+]
