@@ -138,6 +138,106 @@ def test_show_without_sessions(tmp_path):
     assert result.exit_code == 0 and "No sessions yet" in result.stdout
 
 
+def test_show_exchange_redacts_secrets_by_default_and_respects_no_redact(store):
+    ex = make_exchange(
+        1,
+        "POST",
+        "/login",
+        200,
+        {"ok": True},
+        headers={
+            "content-type": "application/json",
+            "x-response-id": "resp-42",
+            "set-cookie": ["sid=resp-cookie-secret; Path=/; HttpOnly", "csrf=csrf-secret"],
+            "x-api-key": "resp-api-secret",
+        },
+    )
+    ex["request"]["headers"] = {
+        "content-type": "application/json",
+        "x-trace-id": "trace-99",
+        "authorization": "Bearer req-auth-secret",
+        "proxy-authorization": "Basic proxy-secret",
+        "cookie": "sid=req-cookie-secret; theme=dark",
+        "x-api-key": "req-api-secret",
+    }
+    store.append("secrets", ex)
+    session_file = store.session_path("secrets")
+    original_disk = session_file.read_text(encoding="utf-8")
+
+    secrets = (
+        "req-auth-secret",
+        "proxy-secret",
+        "req-cookie-secret",
+        "req-api-secret",
+        "resp-cookie-secret",
+        "csrf-secret",
+        "resp-api-secret",
+    )
+
+    # 1. Default terminal output is redacted
+    term_default = run(str(store.root), "show", "-s", "secrets", "-e", "ex_000001")
+    assert term_default.exit_code == 0, term_default.output
+    for s in secrets:
+        assert s not in term_default.stdout
+    assert "[REDACTED]" in term_default.stdout
+    assert "sid=[REDACTED]; theme=[REDACTED]" in term_default.stdout
+    assert "sid=[REDACTED]; Path=/; HttpOnly" in term_default.stdout
+    assert "trace-99" in term_default.stdout
+    assert "resp-42" in term_default.stdout
+
+    # 2. Default JSON output is redacted
+    json_default = run(str(store.root), "show", "-s", "secrets", "-e", "ex_000001", "--json")
+    assert json_default.exit_code == 0, json_default.output
+    data_default = json.loads(json_default.stdout)
+    assert data_default["request"]["headers"] == {
+        "content-type": "application/json",
+        "x-trace-id": "trace-99",
+        "authorization": "[REDACTED]",
+        "proxy-authorization": "[REDACTED]",
+        "cookie": "sid=[REDACTED]; theme=[REDACTED]",
+        "x-api-key": "[REDACTED]",
+    }
+    assert data_default["response"]["headers"] == {
+        "content-type": "application/json",
+        "x-response-id": "resp-42",
+        "set-cookie": ["sid=[REDACTED]; Path=/; HttpOnly", "csrf=[REDACTED]"],
+        "x-api-key": "[REDACTED]",
+    }
+
+    # 3. Explicit --redact matches default behaviour for both formats
+    term_explicit = run(str(store.root), "show", "-s", "secrets", "-e", "ex_000001", "--redact")
+    assert term_explicit.exit_code == 0, term_explicit.output
+    for s in secrets:
+        assert s not in term_explicit.stdout
+    assert "sid=[REDACTED]; Path=/; HttpOnly" in term_explicit.stdout
+
+    json_explicit = run(str(store.root), "show", "-s", "secrets", "-e", "ex_000001", "--json", "--redact")
+    assert json_explicit.exit_code == 0, json_explicit.output
+    assert json.loads(json_explicit.stdout) == data_default
+
+    # 4. --no-redact reveals original values for both terminal and JSON output
+    term_raw = run(str(store.root), "show", "-s", "secrets", "-e", "ex_000001", "--no-redact")
+    assert term_raw.exit_code == 0, term_raw.output
+    for s in secrets:
+        assert s in term_raw.stdout
+
+    json_raw = run(str(store.root), "show", "-s", "secrets", "-e", "ex_000001", "--json", "--no-redact")
+    assert json_raw.exit_code == 0, json_raw.output
+    data_raw = json.loads(json_raw.stdout)
+    assert data_raw["request"]["headers"]["authorization"] == "Bearer req-auth-secret"
+    assert data_raw["request"]["headers"]["proxy-authorization"] == "Basic proxy-secret"
+    assert data_raw["request"]["headers"]["cookie"] == "sid=req-cookie-secret; theme=dark"
+    assert data_raw["request"]["headers"]["x-api-key"] == "req-api-secret"
+    assert data_raw["response"]["headers"]["set-cookie"] == [
+        "sid=resp-cookie-secret; Path=/; HttpOnly",
+        "csrf=csrf-secret",
+    ]
+    assert data_raw["response"]["headers"]["x-api-key"] == "resp-api-secret"
+
+    # 5. Stored recording on disk remains untouched
+    assert session_file.read_text(encoding="utf-8") == original_disk
+
+
 def test_bad_header_override(root):
     result = run(root, "replay", "-c", "http://localhost:1", "-s", "shop", "--header", "oops")
     assert result.exit_code == 2

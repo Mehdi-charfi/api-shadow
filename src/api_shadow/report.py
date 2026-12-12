@@ -14,6 +14,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from .diff import MISSING, Finding, json_type, short_repr
+from .redact import redact_exchange
 from .replay import ERRORED, FAILED, PASSED, SKIPPED, ExchangeResult, ReplayReport
 
 
@@ -249,10 +250,11 @@ def render_exchange_list(console: Console, exchanges: list[Mapping[str, Any]]) -
     console.print(f"[dim]{len(exchanges)} exchange(s)[/dim]")
 
 
-def render_exchange(console: Console, exchange: Mapping[str, Any]) -> None:
+def render_exchange(console: Console, exchange: Mapping[str, Any], *, redact: bool = True) -> None:
     from rich.syntax import Syntax
 
-    text = json.dumps(exchange, indent=2, ensure_ascii=False)
+    data = redact_exchange(exchange) if redact else exchange
+    text = json.dumps(data, indent=2, ensure_ascii=False)
     console.print(Syntax(text, "json", word_wrap=True, theme="ansi_dark"))
 
 

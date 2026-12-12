@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -62,6 +63,27 @@ class Redaction:
 
     def describe(self) -> dict[str, Any]:
         return {"headers": sorted(self.headers), "fields": list(self.fields)}
+
+
+_DEFAULT_REDACTION = Redaction.build(defaults=True)
+
+
+def redact_exchange(
+    exchange: Mapping[str, Any], redaction: Redaction | None = None
+) -> dict[str, Any]:
+    """Return a redacted copy of an exchange without mutating the original."""
+    out = copy.deepcopy(dict(exchange))
+    rule = redaction if redaction is not None else _DEFAULT_REDACTION
+    if not rule.active:
+        return out
+    for part in ("request", "response"):
+        section = out.get(part)
+        if isinstance(section, Mapping):
+            if not isinstance(section, dict):
+                section = dict(section)
+                out[part] = section
+            rule.apply(section)
+    return out
 
 
 def _redact_cookie(value: str) -> str:

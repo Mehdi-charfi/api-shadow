@@ -13,7 +13,14 @@ from typer.testing import CliRunner
 from api_shadow.cli import app as cli_app
 from api_shadow.diff import Mask, PathError
 from api_shadow.proxy import Recorder, create_proxy_app
-from api_shadow.redact import REDACTED, Redaction, redact_headers, redact_json, redacted_headers_in
+from api_shadow.redact import (
+    REDACTED,
+    Redaction,
+    redact_exchange,
+    redact_headers,
+    redact_json,
+    redacted_headers_in,
+)
 from api_shadow.replay import ReplayConfig, replay
 
 from .conftest import make_exchange, serve
@@ -103,3 +110,53 @@ def test_replay_warns_about_redacted_request_headers():
         fine = replay("s", [ex], url, ReplayConfig(header_overrides={"authorization": "Bearer new"}))
     assert any("redacted when recording" in w for w in warned.warnings)
     assert not any("redacted when recording" in w for w in fine.warnings)
+
+
+def test_redact_exchange_returns_copy_without_mutating_original():
+    ex = make_exchange(
+        1,
+        "GET",
+        "/secret",
+        200,
+        {"ok": True},
+        headers={
+            "content-type": "application/json",
+            "set-cookie": ["sid=resp-cookie-secret; Path=/; HttpOnly", "prefs=light; SameSite=Lax"],
+            "x-api-key": "resp-api-secret",
+        },
+    )
+    ex["request"]["headers"] = {
+        "authorization": "Bearer req-auth-secret",
+        "proxy-authorization": "Basic proxy-secret",
+        "cookie": "sid=req-cookie-secret; theme=dark",
+        "x-api-key": "req-api-secret",
+        "x-request-id": "req-123",
+    }
+
+    redacted = redact_exchange(ex)
+
+    assert redacted is not ex
+    assert redacted["request"] is not ex["request"]
+    assert redacted["response"] is not ex["response"]
+    assert redacted["request"]["headers"] == {
+        "authorization": REDACTED,
+        "proxy-authorization": REDACTED,
+        "cookie": f"sid={REDACTED}; theme={REDACTED}",
+        "x-api-key": REDACTED,
+        "x-request-id": "req-123",
+    }
+    assert redacted["response"]["headers"] == {
+        "content-type": "application/json",
+        "set-cookie": [f"sid={REDACTED}; Path=/; HttpOnly", f"prefs={REDACTED}; SameSite=Lax"],
+        "x-api-key": REDACTED,
+    }
+    # Original exchange remains untouched
+    assert ex["request"]["headers"]["authorization"] == "Bearer req-auth-secret"
+    assert ex["request"]["headers"]["proxy-authorization"] == "Basic proxy-secret"
+    assert ex["request"]["headers"]["cookie"] == "sid=req-cookie-secret; theme=dark"
+    assert ex["request"]["headers"]["x-api-key"] == "req-api-secret"
+    assert ex["response"]["headers"]["set-cookie"] == [
+        "sid=resp-cookie-secret; Path=/; HttpOnly",
+        "prefs=light; SameSite=Lax",
+    ]
+    assert ex["response"]["headers"]["x-api-key"] == "resp-api-secret"
