@@ -126,7 +126,7 @@ bold "1. Start Express 4 and record traffic"
 
 step "Starting Express 4 on port $V4_PORT"
 
-start_process v4 node "$HERE/v4/app.js"
+start_process v4 env NODE_ENV=production node "$HERE/v4/app.js"
 V4_PID=$LAST_PID
 
 wait_for_server "$V4_PORT"
@@ -148,10 +148,6 @@ node "$HERE/traffic.js" "http://127.0.0.1:$PROXY_PORT"
 
 stop_process "$PROXY_PID"
 PROXY_PID=""
-
-step "Recorded traffic"
-
-grep -m 1 '^Recorded .*exchange' "$HERE/proxy.log" || true
 
 step "Showing recorded session"
 
@@ -176,7 +172,7 @@ V4_PID=""
 
 step "Starting Express 5 on port $V5_PORT"
 
-start_process v5 node "$HERE/v5/app.js"
+start_process v5 env NODE_ENV=production node "$HERE/v5/app.js"
 V5_PID=$LAST_PID
 
 wait_for_server "$V5_PORT"
