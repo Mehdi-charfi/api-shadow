@@ -269,7 +269,7 @@ def test_calibration_learns_timestamps_uuids_and_request_ids(recorded):
     assert ("GET /health", "$.trace") in learned
     assert ("GET /health", "header:x-request-id") in learned
     assert ("POST /orders", "$.created_at") in learned
-    assert ("GET /health", "header:date") in learned
+    assert not any(p == "header:date" for _, p in learned)  # never compared, so never noise
     # Stable data is not masked.
     assert not any(p in ("$.price", "$.launched_at", "$.nickname", "$.id") for _, p in learned)
     assert result.calibrated == len(store.load("shop"))

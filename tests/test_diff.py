@@ -380,6 +380,10 @@ def test_strict_headers_respect_mask():
     assert diff_headers({"date": "Mon"}, {"date": "Tue"}, opts) == []
 
 
+def test_strict_headers_never_compare_date():
+    assert diff_headers({"date": "Mon"}, {"date": "Tue"}, DiffOptions(strict_headers=True)) == []
+
+
 def test_strict_headers_ignore_transport():
     opts = DiffOptions(strict_headers=True)
     assert diff_headers({"content-length": "10"}, {"content-length": "12"}, opts) == []

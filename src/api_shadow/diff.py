@@ -54,6 +54,9 @@ MEANINGFUL_HEADERS = ("content-type", "location", "cache-control", "www-authenti
 
 # Never compared, even with strict headers: transport details the body diff already covers.
 TRANSPORT_HEADERS = frozenset({"content-length", "content-encoding", "transfer-encoding"})
+# Always the time of the response: never meaningful, and calibration can miss it when two
+# baseline runs finish within the same second.
+ALWAYS_VOLATILE_HEADERS = frozenset({"date"})
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
@@ -463,7 +466,7 @@ def diff_headers(
     findings += diff_cookies(header_values(expected, "set-cookie"), header_values(actual, "set-cookie"), opts)
 
     if opts.strict_headers:
-        skip = set(MEANINGFUL_HEADERS) | {"set-cookie"} | TRANSPORT_HEADERS
+        skip = set(MEANINGFUL_HEADERS) | {"set-cookie"} | TRANSPORT_HEADERS | ALWAYS_VOLATILE_HEADERS
         names = [n for n in expected if n not in skip]
         names += [n for n in actual if n not in skip and n not in expected]
         for name in names:

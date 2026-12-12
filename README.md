@@ -145,7 +145,7 @@ The diff runs in this order. Every finding has a JSONPath-like path and a severi
    - `cache-control` and `allow`: order-insensitive.
    - `www-authenticate`
    - `set-cookie`: cookie **names and attributes, never values**.
-   Everything else is ignored unless you pass `--strict-headers`.
+   Everything else is ignored unless you pass `--strict-headers` (`Date` is never compared).
 3. **JSON body.** A deep, path-based diff (`$.items[0].price`). Object key order is ignored and
    arrays are compared by index.
 
