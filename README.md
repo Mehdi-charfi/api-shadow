@@ -175,7 +175,7 @@ git add tests/shadow
 - run: api-shadow --root tests/shadow replay --candidate http://localhost:8001 --session main
 ```
 
-Add `--json` to get a machine-readable report and `--fail-fast` to stop at the first failure. The exit codes are `0` for identical, `1` for a difference, and `2` for a usage or environment error.
+Add `--junit report.xml` to show the results in your CI dashboard (GitHub, GitLab, Jenkins), `--json` to get a machine-readable report, and `--fail-fast` to stop at the first failure. The exit codes are `0` for identical, `1` for a difference, and `2` for a usage or environment error.
 
 ## Commands
 
@@ -183,7 +183,7 @@ Add `--json` to get a machine-readable report and `--fail-fast` to stop at the f
 | --- | --- |
 | `api-shadow record --target URL --session NAME` | Recording reverse proxy (`--port`, `--redact`, `--redact-header`, `--redact-field`) |
 | `api-shadow calibrate --baseline URL --session NAME` | Learn the noise mask from the old API (`--runs`, `--unordered-arrays`, `--only`) |
-| `api-shadow replay --candidate URL --session NAME` | Replay and diff; exit `0`/`1` (`--json`, `--only GLOB`, `--fail-fast`, `--strict`, `--strict-headers`, `--float-tolerance EPS`) |
+| `api-shadow replay --candidate URL --session NAME` | Replay and diff; exit `0`/`1` (`--json`, `--only GLOB`, `--fail-fast`, `--strict`, `--strict-headers`, `--float-tolerance EPS`, `--junit FILE`) |
 | `api-shadow show [--session NAME] [--exchange ID]` | List sessions or exchanges, or print one exchange in full |
 | `api-shadow ignore --session NAME --path '$.items[*].etag'` | Add or remove (`--remove`) a mask path, optionally for one `--route` |
 | `api-shadow setup` | Register the MCP server with Claude Code, Cursor and Antigravity |
