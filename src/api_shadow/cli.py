@@ -14,7 +14,7 @@ from . import report as _report
 from .calibrate import calibrate as run_calibration
 from .calibrate import merged_mask
 from .diff import PathError, normalize_mask_path, parse_path
-from .redact import Redaction
+from .redact import Redaction, redact_exchange
 from .replay import ReplayConfig, ReplayError, parse_header_override, replay, safety_warnings
 from .report import (
     make_console,
@@ -326,6 +326,11 @@ def replay_cmd(
 def show(
     session: str | None = typer.Option(None, "--session", "-s", help="Session name (omit to list sessions)."),
     exchange: str | None = typer.Option(None, "--exchange", "-e", help="Print one exchange in full."),
+    redact: bool = typer.Option(
+        True,
+        "--redact/--no-redact",
+        help="Redact sensitive headers (authorization, cookies, API keys) from output.",
+    ),
     as_json: bool = JsonOpt,
 ) -> None:
     """List sessions, a session's exchanges, or one exchange in full."""
@@ -343,9 +348,9 @@ def show(
         if exchange:
             ex = st.get(session, exchange)
             if as_json:
-                print_json(ex)
+                print_json(redact_exchange(ex) if redact else ex)
             else:
-                render_exchange(console, ex)
+                render_exchange(console, ex, redact=redact)
             return
         exchanges = st.load(session)
     except StoreError as exc:
