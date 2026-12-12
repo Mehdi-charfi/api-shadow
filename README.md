@@ -40,7 +40,8 @@ them by checking your real traffic.
 ## Install
 
 ```bash
-pip install git+https://github.com/Mehdi-charfi/api-shadow
+pip install api-shadow
+# latest from GitHub: pip install git+https://github.com/Mehdi-charfi/api-shadow
 # or, from a clone:
 pip install -e ".[dev]"
 ```
