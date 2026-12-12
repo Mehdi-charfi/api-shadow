@@ -1,0 +1,40 @@
+name: Publish to MCP Registry
+
+# Lists api-shadow in the official MCP Registry (registry.modelcontextprotocol.io).
+# Runs after each successful PyPI publish, or by hand. Authenticates with GitHub
+# OIDC, so no token or password is stored anywhere.
+on:
+  workflow_run:
+    workflows: ["Publish to PyPI"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  MCP_PUBLISHER_VERSION: v1.8.26
+
+jobs:
+  registry:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install mcp-publisher (pinned, checksum-verified)
+        run: |
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          v="${MCP_PUBLISHER_VERSION#v}"
+          curl -fsSL -o mcp-publisher_linux_amd64.tar.gz "$base/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL -o checksums.txt "$base/registry_${v}_checksums.txt"
+          grep ' mcp-publisher_linux_amd64.tar.gz$' checksums.txt | sha256sum -c -
+          tar xzf mcp-publisher_linux_amd64.tar.gz mcp-publisher
+          ./mcp-publisher --version || true
+
+      - name: Log in with GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish server.json
+        run: ./mcp-publisher publish
