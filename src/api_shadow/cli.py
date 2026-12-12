@@ -24,6 +24,7 @@ from .report import (
     render_exchange_list,
     render_record_summary,
     render_replay,
+    render_junit_xml,
     render_result,
     render_sessions,
 )
@@ -295,6 +296,7 @@ def replay_cmd(
     not_local: bool = typer.Option(False, "--i-know-this-is-not-local", help="Allow a non-localhost URL."),
     timeout: float = typer.Option(30.0, "--timeout", help="Per-request timeout in seconds."),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Also list passed exchanges that have warnings."),
+    junit: Path | None = typer.Option(None, "--junit", help="Write JUnit XML report to FILE."),
 ) -> None:
     """Replay the session against the NEW server. Exit 0 if everything matches, 1 otherwise."""
     st = store()
@@ -312,6 +314,9 @@ def replay_cmd(
         report = replay(session, exchanges, candidate, cfg, mask)
     except (StoreError, ReplayError) as exc:
         fail(str(exc), as_json)
+    if junit is not None:
+        junit.parent.mkdir(parents=True, exist_ok=True)
+        junit.write_text(render_junit_xml(report), encoding="utf-8")
     if as_json:
         print_json(report.to_dict())
     else:
