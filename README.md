@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/python-3.10%2B-3a6df0?style=flat&labelColor=111111" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/MCP-server-3a6df0?style=flat&labelColor=111111" alt="MCP server">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a6df0?style=flat&labelColor=111111" alt="MIT license"></a>
+  <a href="https://pypi.org/project/api-shadow/"><img src="https://img.shields.io/pypi/v/api-shadow?style=flat&colorA=111111&colorB=3a6df0" alt="PyPI version"></a>
 </p>
 
 > A reverse proxy records what your API really receives and returns. api-shadow replays those requests against the old version twice to learn what is noise (timestamps, UUIDs, request ids), then against the new version, and reports every real difference as a path: `$.price  type_changed  12.5 (float) → "12.50" (str)`. It exits `1` on any difference, so it works as a CI gate. It also ships an MCP server, so your AI agent can't call a migration "done" while anything differs.
@@ -155,6 +156,10 @@ Migrate this FastAPI app to Pydantic v2. Use api-shadow's run_replay against htt
 | `list_sessions` | none | sessions, exchange counts, whether each is calibrated |
 | `run_replay` | `session`, `candidate_url`, `only?` | summary and the first 20 failures, compact |
 | `get_exchange_diff` | `session`, `exchange_id`, `candidate_url?` | the full diff, the recorded request and a `curl` line to reproduce it |
+
+**Try it before installing:** api-shadow is listed on [Glama](https://glama.ai/mcp/servers/Mehdi-charfi/api-shadow), where you can browse its tools, check its quality score and test it online with the [MCP Inspector](https://glama.ai/mcp/inspector).
+
+<a href="https://glama.ai/mcp/servers/Mehdi-charfi/api-shadow"><img width="380" height="200" src="https://glama.ai/mcp/servers/Mehdi-charfi/api-shadow/badge" alt="api-shadow MCP server on Glama" /></a>
 
 Every tool description tells the agent that a migration isn't done until `run_replay` returns 0 failures, and that it must not edit the recordings or the noise mask to make tests pass. Safety options such as `--allow-unsafe` and `--reset-cmd` are set by you in `setup`, never by the agent, so an agent can't make api-shadow run shell commands.
 
