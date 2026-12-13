@@ -154,7 +154,7 @@ Migrate this FastAPI app to Pydantic v2. Use api-shadow's run_replay against htt
 | Tool | Args | Returns |
 | --- | --- | --- |
 | `list_sessions` | none | sessions, exchange counts, whether each is calibrated |
-| `run_replay` | `session`, `candidate_url`, `only?` | summary and the first 20 failures, compact |
+| `run_replay` | `session`, `candidate_url`, `only?`, `exclude?` | summary and the first 20 failures, compact |
 | `get_exchange_diff` | `session`, `exchange_id`, `candidate_url?` | the full diff, the recorded request and a `curl` line to reproduce it |
 
 **Try it before installing:** api-shadow is listed on [Glama](https://glama.ai/mcp/servers/Mehdi-charfi/api-shadow), where you can browse its tools, check its quality score and test it online with the [MCP Inspector](https://glama.ai/mcp/inspector).
@@ -188,7 +188,7 @@ Add `--junit report.xml` to show the results in your CI dashboard (GitHub, GitLa
 | --- | --- |
 | `api-shadow record --target URL --session NAME` | Recording reverse proxy (`--port`, `--redact`, `--redact-header`, `--redact-field`) |
 | `api-shadow calibrate --baseline URL --session NAME` | Learn the noise mask from the old API (`--runs`, `--unordered-arrays`, `--only`) |
-| `api-shadow replay --candidate URL --session NAME` | Replay and diff; exit `0`/`1` (`--json`, `--only GLOB`, `--fail-fast`, `--strict`, `--strict-headers`, `--float-tolerance EPS`, `--junit FILE`) |
+| `api-shadow replay --candidate URL --session NAME` | Replay and diff; exit `0`/`1` (`--json`, `--only GLOB`, `--exclude GLOB`, `--fail-fast`, `--strict`, `--strict-headers`, `--float-tolerance EPS`, `--junit FILE`) |
 | `api-shadow show [--session NAME] [--exchange ID]` | List sessions or exchanges, or print one exchange in full |
 | `api-shadow ignore --session NAME --path '$.items[*].etag'` | Add or remove (`--remove`) a mask path, optionally for one `--route` |
 | `api-shadow setup` | Register the MCP server with Claude Code, Cursor and Antigravity |
@@ -200,6 +200,8 @@ Options shared by `calibrate` and `replay`:
 - `--reset-each` runs the reset before every exchange.
 - `--header "authorization: Bearer NEW"` overrides a recorded header.
 - `--i-know-this-is-not-local` allows a target other than localhost.
+
+`replay --exclude GLOB` skips routes (for example `--exclude '/health' --exclude 'DELETE /admin/*'`). It uses the same glob syntax as `--only`, is repeatable, and is applied after `--only`. Excluded exchanges are reported as `SKIPPED` with the matching glob as the reason, never as passed.
 
 ## Security and privacy
 

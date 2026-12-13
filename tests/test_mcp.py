@@ -55,6 +55,21 @@ def test_run_replay_passes_on_good_candidate(ctx, tmp_path):
     assert "verified" in data["next_step"]
 
 
+def test_run_replay_with_skips_does_not_claim_verified(ctx, tmp_path):
+    with serve(make_shop(1, tmp_path / "state.json")) as url:
+        data = tool_run_replay(ctx, "shop", url, only="/products/*, /customers/*", exclude="/customers/*")
+    assert data["ok"] is True and data["summary"]["skipped"] == 1
+    assert "not verified" in data["next_step"] and "migration is verified" not in data["next_step"]
+
+
+def test_run_replay_exclude_reports_skipped(ctx, tmp_path):
+    with serve(make_shop(2, tmp_path / "state.json")) as url:
+        data = tool_run_replay(ctx, "shop", url, only="/products/*, /customers/*", exclude="/customers/*")
+    assert data["summary"]["failed"] == 1 and data["summary"]["skipped"] == 1
+    assert data["summary"]["passed"] == 0
+    assert data["skipped_by_reason"] == {"excluded by --exclude '/customers/*'": 1}
+
+
 def test_run_replay_limits_failures_to_20(store, tmp_path):
     for i in range(1, 31):
         store.append("many", make_exchange(i, "GET", "/customers/7", 200, {"id": 7, "name": "X", "nickname": None}))
@@ -110,6 +125,7 @@ def test_server_registers_tools_with_rules(ctx):
     tool = by_name["run_replay"]
     schema = getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", None)
     assert set(schema["required"]) == {"session", "candidate_url"}
+    assert "exclude" in schema["properties"]
 
 
 def test_server_call_tool_roundtrip(ctx):

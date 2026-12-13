@@ -22,6 +22,7 @@ from api_shadow.replay import (
     parse_header_override,
     replay,
     run_reset,
+    skip_reason,
 )
 from api_shadow.report import make_console, render_replay
 from api_shadow.store import Store
@@ -132,6 +133,13 @@ def test_unsafe_without_reset_warns_loudly(recorded):
     assert any("WILL be modified" in w for w in report.warnings)
 
 
+def test_unsafe_warning_ignores_excluded_exchanges(recorded):
+    store, v1, _ = recorded
+    exclude = ["POST *", "PUT *", "PATCH *", "DELETE *"]
+    report = replay("shop", store.load("shop"), v1, ReplayConfig(allow_unsafe=True, exclude=exclude))
+    assert not any("WILL be modified" in w for w in report.warnings)
+
+
 def test_reset_cmd_makes_stateful_flow_reproducible(recorded, tmp_path):
     store, v1, reset = recorded
     calibrated(store, v1, reset)
@@ -190,6 +198,45 @@ def test_only_with_method():
     assert matches_only(ex, ["POST /orders*"])
     assert not matches_only(ex, ["GET /orders*"])
     assert matches_only(ex, ["/ord*"])
+
+
+def test_exclude_skips_matching_routes_after_only(recorded, tmp_path):
+    store, _, _ = recorded
+    cfg = ReplayConfig(only=["/products/*", "/health"], exclude=["/health"])
+    with shop(2, tmp_path, "v2") as (v2, _):
+        report = replay("shop", store.load("shop"), v2, cfg)
+    assert {r.path for r in report.results} == {"/health", "/products/A1", "/products/ZZ"}
+    (health,) = [r for r in report.results if r.path == "/health"]
+    assert health.outcome == "skipped"
+    assert health.reason == "excluded by --exclude '/health'"
+    assert all(r.outcome != "skipped" for r in report.results if r.path != "/health")
+    assert report.to_dict()["skipped_by_reason"] == {"excluded by --exclude '/health'": 1}
+    assert not any("--exclude" in w for w in report.warnings)
+
+
+def test_exclude_with_method_and_reason_wins_over_unsafe():
+    post = make_exchange(1, "POST", "/admin/users")
+    get = make_exchange(2, "GET", "/admin/users")
+    cfg = ReplayConfig(exclude=["POST /admin/*"])
+    assert skip_reason(post, cfg) == "excluded by --exclude 'POST /admin/*'"
+    assert skip_reason(get, cfg) is None
+    assert skip_reason(post, ReplayConfig()) == "unsafe method; use --allow-unsafe with --reset-cmd"
+
+
+def test_excluding_everything_does_not_pass(recorded, tmp_path):
+    store, v1, reset = recorded
+    calibrated(store, v1, reset)
+    cfg = ReplayConfig(only=["/customers/*"], exclude=["/customers/*"])
+    report = replay("shop", store.load("shop"), v1, cfg, store.load_mask("shop"))
+    assert report.skipped == 1 and report.compared == 0
+    assert not report.ok and report.exit_code == 1
+
+
+def test_exclude_that_matches_nothing_warns(recorded, tmp_path):
+    store, _, _ = recorded
+    with shop(1, tmp_path, "v1b") as (v1, _):
+        report = replay("shop", store.load("shop"), v1, ReplayConfig(exclude=["/helth", "/health"]))
+    assert "--exclude ['/helth'] matched no exchanges" in report.warnings
 
 
 def test_header_override_replaces_recorded_auth(tmp_path):
