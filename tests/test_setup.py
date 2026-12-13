@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from typer.testing import CliRunner
 
@@ -88,3 +89,21 @@ def test_generated_command_actually_starts_the_server(tmp_path):
     finally:
         proc.kill()
     assert json.loads(line)["result"]["serverInfo"]["name"] == "api-shadow"
+
+
+def test_setup_from_npm_writes_a_pinned_npx_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("API_SHADOW_NPM", "api-shadow-cli@0.5.0")
+    assert setup(tmp_path, "--client", "cursor").exit_code == 0
+    entry = read(tmp_path / ".cursor" / "mcp.json")["mcpServers"]["api-shadow"]
+    if sys.platform == "win32":
+        assert entry["command"] == "cmd" and entry["args"][:4] == ["/c", "npx", "-y", "api-shadow-cli@0.5.0"]
+    else:
+        assert entry["command"] == "npx" and entry["args"][:2] == ["-y", "api-shadow-cli@0.5.0"]
+    assert entry["args"][-1] == "mcp"
+
+
+def test_setup_ignores_a_malformed_npm_spec(tmp_path, monkeypatch):
+    monkeypatch.setenv("API_SHADOW_NPM", "api-shadow-cli; rm -rf /")
+    assert setup(tmp_path, "--client", "cursor").exit_code == 0
+    entry = read(tmp_path / ".cursor" / "mcp.json")["mcpServers"]["api-shadow"]
+    assert entry["command"] not in ("npx", "cmd")

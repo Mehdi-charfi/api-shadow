@@ -44,7 +44,13 @@ pip install api-shadow             # or: uv tool install api-shadow  /  pipx ins
 api-shadow --version
 ```
 
-Python 3.10+, on Linux, macOS and Windows. It needs no service, daemon or account.
+**Node.js projects (Express, Fastify, NestJS, Koa):** no Python needed. The [`api-shadow-cli`](https://www.npmjs.com/package/api-shadow-cli) npm package ships a prebuilt program for your platform:
+
+```sh
+npx api-shadow-cli --version       # or: npm install --save-dev api-shadow-cli, then npx api-shadow
+```
+
+It runs on Linux, macOS and Windows, with Python 3.10+ or Node.js 18+. It needs no service, daemon or account.
 
 ## Quick start
 
@@ -144,6 +150,7 @@ The engine is general. It catches any change in status, headers or body:
 
 ```sh
 api-shadow setup        # writes the MCP config for Claude Code, Cursor and Antigravity in this project
+npx api-shadow-cli setup   # the same from npm: the config then starts the server with npx
 ```
 
 This writes or merges `.mcp.json` (Claude Code), `.cursor/mcp.json` (Cursor) and `.agents/mcp_config.json` (Antigravity). Your other servers are kept, and running it again changes nothing. Add `--dry-run` to preview the changes, or `--client claude` to target one tool.
@@ -178,7 +185,7 @@ git add tests/shadow
 
 ```yaml
 # .github/workflows/api-shadow.yml (excerpt)
-- run: pip install api-shadow
+- run: pip install api-shadow                      # Node.js: use `npx api-shadow-cli` below instead
 - run: uvicorn app.main:app --port 8001 &          # the PR's version of the API
 - run: api-shadow --root tests/shadow replay --candidate http://localhost:8001 --session main
 ```

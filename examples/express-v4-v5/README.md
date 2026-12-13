@@ -12,8 +12,8 @@ replay the same requests against Express 5.
 
 - Node.js 18 or later
 - npm
-- Python 3.10 or later
-- api-shadow installed from the repository
+- api-shadow: either the npm package (no Python needed) or the Python package
+  installed from the repository (Python 3.10 or later)
 - Git Bash or another Bash-compatible shell
 
 ## Project Structure
@@ -57,6 +57,12 @@ From the repository root:
 
 ```bash
 bash examples/express-v4-v5/demo.sh
+```
+
+With the npm package, no Python needed:
+
+```bash
+API_SHADOW_BIN="npx -y api-shadow-cli" bash examples/express-v4-v5/demo.sh
 ```
 
 The script automatically:
