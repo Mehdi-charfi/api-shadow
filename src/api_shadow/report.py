@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from rich.console import Console
@@ -14,7 +16,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from .diff import MISSING, Finding, json_type, short_repr
-from .redact import redact_exchange
+from .redact import DEFAULT_SENSITIVE_HEADERS, redact_exchange, redact_headers
 from .replay import ERRORED, FAILED, PASSED, SKIPPED, ExchangeResult, ReplayReport
 
 
@@ -179,6 +181,79 @@ def render_junit_xml(report: ReplayReport) -> str:
     return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(suites, encoding="unicode") + "\n"
 
 
+def _redact_finding(f: Finding) -> Finding:
+    """Hide secrets in header findings before they can reach a Markdown report."""
+    if not f.path.startswith(("header:", "cookie:")):
+        return f
+    name = f.path.split(":", 1)[1].lower()
+    if name not in DEFAULT_SENSITIVE_HEADERS:
+        return f
+
+    def clean(value: Any) -> Any:
+        if value is MISSING:
+            return value
+        return redact_headers({name: value}, {name})[name]
+
+    return replace(f, expected=clean(f.expected), actual=clean(f.actual))
+
+
+def _md_cell(text: str) -> str:
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
+def _changed_areas(r: ExchangeResult) -> str:
+    if r.outcome == ERRORED:
+        return "error"
+    areas: list[str] = []
+    for f in r.findings:
+        if f.path == "status":
+            area = "status"
+        elif f.path.startswith(("header:", "cookie:")):
+            area = "headers"
+        else:
+            area = "body"
+        if area not in areas:
+            areas.append(area)
+    return ", ".join(areas) or "unchanged"
+
+
+def _md_diff_line(f: Finding) -> str:
+    return f"{f.path}: {format_change(_redact_finding(f))}"
+
+
+def render_markdown(report: ReplayReport, *, max_diffs: int = 5) -> str:
+    """Render a ReplayReport as a short Markdown summary (e.g. for $GITHUB_STEP_SUMMARY)."""
+    icon = CHECK if report.ok else CROSS
+    lines = [f"## api-shadow replay: {report.session}", "", f"**{icon} {report.summary_line()}**", ""]
+
+    failures = report.failures()
+    if failures:
+        lines += ["| Method | Path | What changed |", "| --- | --- | --- |"]
+        for r in failures:
+            lines.append(f"| {_md_cell(r.method)} | {_md_cell(r.path)} | {_md_cell(_changed_areas(r))} |")
+        lines.append("")
+
+    for r in failures:
+        findings = r.findings
+        if not findings:
+            continue
+        shown = findings[:max_diffs]
+        more = len(findings) - len(shown)
+        title = f"{r.method} {r.path} ({r.id}): {len(findings)} field diff(s)"
+        lines.append("<details>")
+        lines.append(f"<summary>{html.escape(title)}</summary>")
+        lines.append("")
+        lines.append("```text")
+        lines.extend(_md_diff_line(f) for f in shown)
+        if more > 0:
+            lines.append(f"... and {more} more")
+        lines.append("```")
+        lines.append("</details>")
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def render_calibration(console: Console, result: Mapping[str, Any], mask_path: str) -> None:
     noisy = result["noisy_paths"]
     console.print(
@@ -291,6 +366,7 @@ __all__ = [
     "render_exchange",
     "render_exchange_list",
     "render_findings",
+    "render_markdown",
     "render_record_summary",
     "render_replay",
     "render_sessions",

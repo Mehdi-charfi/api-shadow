@@ -23,6 +23,7 @@ from .report import (
     render_exchange,
     render_exchange_list,
     render_junit_xml,
+    render_markdown,
     render_record_summary,
     render_replay,
     render_result,
@@ -297,6 +298,9 @@ def replay_cmd(
     timeout: float = typer.Option(30.0, "--timeout", help="Per-request timeout in seconds."),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Also list passed exchanges that have warnings."),
     junit: Path | None = typer.Option(None, "--junit", help="Write JUnit XML report to FILE."),
+    markdown: Path | None = typer.Option(
+        None, "--markdown", help="Append a Markdown summary to FILE (e.g. \"$GITHUB_STEP_SUMMARY\")."
+    ),
 ) -> None:
     """Replay the session against the NEW server. Exit 0 if everything matches, 1 otherwise."""
     st = store()
@@ -317,6 +321,10 @@ def replay_cmd(
     if junit is not None:
         junit.parent.mkdir(parents=True, exist_ok=True)
         junit.write_text(render_junit_xml(report), encoding="utf-8")
+    if markdown is not None:
+        markdown.parent.mkdir(parents=True, exist_ok=True)
+        with markdown.open("a", encoding="utf-8") as fh:
+            fh.write(render_markdown(report))
     if as_json:
         print_json(report.to_dict())
     else:
