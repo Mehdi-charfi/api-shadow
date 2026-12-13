@@ -30,6 +30,8 @@ from .store import header_values, media_type
 
 ERROR = "error"
 WARN = "warn"
+# A mask entry's ``"types"`` value that lets a noisy path change type freely.
+ANY_TYPE = "any"
 
 
 class _Missing:
@@ -121,6 +123,13 @@ def json_type(value: Any) -> str:
     if isinstance(value, dict):
         return "object"
     return type(value).__name__
+
+
+def shape_type(value: Any) -> str:
+    """The JSON type a noise mask checks: like :func:`json_type`, but int and float are one
+    ``number`` type (the diff already treats ``1`` and ``1.0`` as the same value)."""
+    t = json_type(value)
+    return "number" if t in ("int", "float") else t
 
 
 def short_repr(value: Any, limit: int = 60) -> str:
@@ -250,6 +259,24 @@ def normalize_mask_path(path: str) -> str:
     return generalize(path)
 
 
+def values_at(data: Any, segs: Sequence[str | int]) -> list[Any]:
+    """Every value at ``segs`` in a decoded JSON document (``[*]`` fans out); ``MISSING``
+    where a key or index is absent."""
+    if not segs:
+        return [data]
+    seg, rest = segs[0], segs[1:]
+    if seg is WILDCARD:
+        children = list(data.values()) if isinstance(data, dict) else data if isinstance(data, list) else []
+        return [v for child in children for v in values_at(child, rest)]
+    if isinstance(seg, int):
+        if isinstance(data, list) and 0 <= seg < len(data):
+            return values_at(data[seg], rest)
+        return [MISSING]
+    if isinstance(data, dict) and seg in data:
+        return values_at(data[seg], rest)
+    return [MISSING]
+
+
 def _segments_match(pattern: Sequence[str | int], segs: Sequence[str | int], prefix: bool) -> bool:
     if len(pattern) > len(segs) or (not prefix and len(pattern) != len(segs)):
         return False
@@ -266,10 +293,22 @@ def _segments_match(pattern: Sequence[str | int], segs: Sequence[str | int], pre
 
 @dataclass
 class Mask:
-    """Compiled noise mask. Entries: ``{"path": ..., "scope": "*" | "GET /route"}``."""
+    """Compiled noise mask. Entries: ``{"path": ..., "scope": "*" | "GET /route"}``.
+
+    Learned noise (``"source": "calibrate"``) hides a path's *value*, not its *shape*:
+    replay still reports a ``type_changed`` when the value becomes a type other than the
+    recorded one or one listed in the entry's ``"types"`` (which calibration learns), so a
+    noisy UUID that turns into ``null`` or disappears fails the replay. Entries you add
+    yourself (``ignore``, ``--redact-field``) accept any change unless they list ``"types"``;
+    ``"types": "any"`` lets a calibrated path change type too.
+    """
 
     body: list[tuple[str, list[str | int]]] = field(default_factory=list)
     other: list[tuple[str, str]] = field(default_factory=list)
+    # Parallel to ``body`` / ``other``: the extra types allowed at that path, or ANY_TYPE.
+    # Headers and cookies have two "types": ``str`` (present) and ``missing``.
+    body_types: list[frozenset[str] | str] = field(default_factory=list)
+    other_types: list[frozenset[str] | str] = field(default_factory=list)
 
     @classmethod
     def from_data(cls, data: Mapping[str, Any] | None) -> Mask:
@@ -279,21 +318,70 @@ class Mask:
         for entry in data.get("paths", []):
             if isinstance(entry, str):
                 entry = {"path": entry}
-            mask.add(entry["path"], entry.get("scope") or "*")
+            types = entry.get("types")
+            if types is None and entry.get("source") == "calibrate":
+                types = ()  # learned before types were recorded: only the recorded type
+            mask.add(entry["path"], entry.get("scope") or "*", types)
         return mask
 
     @classmethod
-    def of(cls, paths: Iterable[str], scope: str = "*") -> Mask:
+    def of(cls, paths: Iterable[str], scope: str = "*", types: Iterable[str] | str | None = None) -> Mask:
         mask = cls()
         for p in paths:
-            mask.add(p, scope)
+            mask.add(p, scope, types)
         return mask
 
-    def add(self, path: str, scope: str = "*") -> None:
+    def add(self, path: str, scope: str = "*", types: Iterable[str] | str | None = None) -> None:
+        """Mask ``path``. ``types`` None or ``"any"`` ignores every change; a list of types
+        (empty included) still checks the value's type against the recorded one."""
+        if types is None or types == ANY_TYPE:
+            rule: frozenset[str] | str = ANY_TYPE
+        elif isinstance(types, str):
+            raise PathError(f"{path}: 'types' must be a list of JSON types or {ANY_TYPE!r}")
+        else:
+            rule = frozenset(types)
         if path.startswith("$"):
             self.body.append((scope, parse_path(path)))
+            self.body_types.append(rule)
         else:
-            self.other.append((scope, path.lower()))
+            path = path.lower()
+            self.other.append((scope, path))
+            # ``header:*`` hides every header: there is no single shape to keep.
+            self.other_types.append(ANY_TYPE if path.endswith(":*") else rule)
+
+    def allowed_types(self, segs: Sequence[str | int], route: str | None) -> frozenset[str] | str | None:
+        """Types allowed by the entries masking exactly ``segs`` (besides the recorded one).
+
+        ``None`` when no entry names this path exactly (it is only inside a masked subtree,
+        whose root was already checked), ``ANY_TYPE`` when an entry opts out.
+        """
+        found: set[str] | None = None
+        for (scope, pat), types in zip(self.body, self.body_types):
+            if (scope == "*" or scope == route) and _segments_match(pat, segs, prefix=False):
+                if types == ANY_TYPE:
+                    return ANY_TYPE
+                found = (found or set()) | set(types)
+        return None if found is None else frozenset(found)
+
+    def allowed_other_types(self, path: str, route: str | None) -> frozenset[str] | str | None:
+        """Like :meth:`allowed_types`, for a ``header:`` or ``cookie:`` path."""
+        path = path.lower()
+        kind = path.split(":", 1)[0]
+        found: set[str] | None = None
+        for (scope, p), types in zip(self.other, self.other_types):
+            if (scope == "*" or scope == route) and (p == path or p == f"{kind}:*"):
+                if types == ANY_TYPE:
+                    return ANY_TYPE
+                found = (found or set()) | set(types)
+        return None if found is None else frozenset(found)
+
+    def typed_body_rules(self, route: str | None) -> list[tuple[list[str | int], frozenset[str]]]:
+        """Body entries on ``route`` that still check types (not ``any``)."""
+        return [
+            (pat, types)
+            for (scope, pat), types in zip(self.body, self.body_types)
+            if (scope == "*" or scope == route) and types != ANY_TYPE
+        ]
 
     def __len__(self) -> int:
         return len(self.body) + len(self.other)
@@ -435,7 +523,11 @@ def diff_headers(
     findings: list[Finding] = []
 
     def masked(path: str) -> bool:
-        return opts.mask.masks_other(path, opts.route)
+        if not opts.mask.masks_other(path, opts.route):
+            return False
+        name = path.split(":", 1)[1]
+        _check_masked_presence(path, _first(expected, name), _first(actual, name), "header", opts, findings)
+        return True
 
     # content-type: media type is an error, parameter differences a warning.
     path = "header:content-type"
@@ -459,10 +551,10 @@ def diff_headers(
     }
     for name in ("location", "cache-control", "www-authenticate", "allow"):
         path = f"header:{name}"
-        if masked(path):
-            continue
         e, a = _first(expected, name), _first(actual, name)
         if e is MISSING and a is MISSING:
+            continue
+        if masked(path):
             continue
         if e is MISSING or a is MISSING:
             kind = "header_missing" if a is MISSING else "header_extra"
@@ -490,6 +582,23 @@ def diff_headers(
             else:
                 findings.append(Finding("header_changed", path, ERROR, e, a))
     return findings
+
+
+def _check_masked_presence(
+    path: str, e: Any, a: Any, what: str, opts: DiffOptions, out: list[Finding]
+) -> None:
+    """A noisy header or cookie hides its value, not whether it is sent at all."""
+    allowed = opts.mask.allowed_other_types(path, opts.route)
+    if allowed is None or allowed == ANY_TYPE:
+        return
+    te, ta = ("missing" if v is MISSING else "str" for v in (e, a))
+    if te == ta or ta in allowed:
+        return
+    note = f"noisy {what} (its value is ignored)"
+    if ta == "missing":
+        out.append(Finding(f"{what}_missing", path, ERROR, e, MISSING, f"{note}, but it is no longer sent"))
+    else:
+        out.append(Finding(f"{what}_extra", path, WARN, MISSING, a, f"{note} that the recording did not have"))
 
 
 # =========================================================================== cookies
@@ -527,6 +636,10 @@ def diff_cookies(
     for name in list(exp) + [n for n in act if n not in exp]:
         path = f"cookie:{name.lower()}"
         if opts.mask.masks_other(path, opts.route):
+            _check_masked_presence(
+                path, _cookie_desc(exp[name]) if name in exp else MISSING,
+                _cookie_desc(act[name]) if name in act else MISSING, "cookie", opts, findings,
+            )
             continue
         if name not in act:
             findings.append(Finding("cookie_missing", path, ERROR, _cookie_desc(exp[name]), MISSING))
@@ -653,8 +766,27 @@ def diff_json(expected: Any, actual: Any, options: DiffOptions | None = None) ->
     return findings
 
 
+def _check_masked_shape(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Finding]) -> None:
+    """A masked path hides its value, not its type: flag a type the mask did not allow."""
+    allowed = opts.mask.allowed_types(segs, opts.route)
+    if allowed is None or allowed == ANY_TYPE:
+        return
+    te, ta = shape_type(e), shape_type(a)
+    if ta == te or ta in allowed:
+        return
+    path = render_path(segs)
+    note = "noisy path (its value is ignored)"
+    if e is MISSING:
+        out.append(Finding("extra_key", path, WARN, MISSING, a, f"{note} that the recording did not have"))
+    elif a is MISSING and e is not None:
+        out.append(Finding("missing_key", path, ERROR, e, MISSING, f"{note}, but the key is gone"))
+    else:
+        out.append(Finding("type_changed", path, ERROR, e, a, f"{note}, but its type changed: {te} -> {ta}"))
+
+
 def _walk(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Finding]) -> None:
     if opts.mask.masks_body(segs, opts.route):
+        _check_masked_shape(e, a, segs, opts, out)
         return
     path = render_path(segs)
 
@@ -688,6 +820,7 @@ def _walk(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Fi
             child = segs + [key]
             if key not in a:
                 if opts.mask.masks_body(child, opts.route):
+                    _check_masked_shape(e[key], MISSING, child, opts, out)
                     continue
                 cpath = render_path(child)
                 if e[key] is None:
@@ -706,6 +839,7 @@ def _walk(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Fi
                 continue
             child = segs + [key]
             if opts.mask.masks_body(child, opts.route):
+                _check_masked_shape(MISSING, a[key], child, opts, out)
                 continue
             hint = None
             if a[key] is None:
@@ -765,8 +899,31 @@ def _whole_floats_to_int(value: Any) -> Any:
     return value
 
 
+def _check_unordered_shapes(e: list, a: list, item_segs: list[str | int], opts: DiffOptions, out: list[Finding]) -> None:
+    """Noisy fields inside unordered items: items cannot be paired, so compare type sets.
+
+    Every type the candidate shows at a noisy path must be one the recorded items had there
+    or one calibration learned.
+    """
+    n = len(item_segs)
+    for pat, learned in opts.mask.typed_body_rules(opts.route):
+        if len(pat) <= n or not _segments_match(pat[:n], item_segs, prefix=False):
+            continue
+        rel = pat[n:]
+        allowed = {shape_type(v) for item in e for v in values_at(item, rel)} | learned
+        seen = {shape_type(v) for item in a for v in values_at(item, rel)}
+        path = render_path(item_segs + rel)
+        for t in sorted(seen - allowed):
+            kind, severity = ("missing_key", ERROR) if t == "missing" else ("type_changed", ERROR)
+            out.append(
+                Finding(kind, path, severity, sorted(allowed), t,
+                        f"noisy path in an unordered array (its value is ignored), but an item now has type {t}")
+            )
+
+
 def _walk_unordered(e: list, a: list, segs: list[str | int], opts: DiffOptions, out: list[Finding]) -> None:
     item_segs = segs + [WILDCARD]
+    _check_unordered_shapes(e, a, item_segs, opts, out)
     e_stripped = [_strip_masked(v, item_segs, opts) for v in e]
     a_stripped = [_strip_masked(v, item_segs, opts) for v in a]
     # Numbers compare by value (1 == 1.0) like in ordered mode; a pure format change is a warning.
