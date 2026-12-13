@@ -25,7 +25,7 @@
   <img src="https://raw.githubusercontent.com/Mehdi-charfi/api-shadow/main/docs/demo.gif" width="880" alt="Terminal demo: record traffic against a Pydantic v1 app, learn noise, replay against the Pydantic v2 migration, see 8 contract changes, fix them and replay to 15 passed">
 </p>
 
-**Contents:** [Why](#why) · [Install](#install) · [Quick start](#quick-start) · [What it catches](#what-it-catches) · [How it works](#how-it-works) · [AI agents (MCP)](#use-it-with-ai-coding-agents) · [CI](#use-it-in-ci) · [Commands](#commands) · [Security](#security-and-privacy) · [Roadmap](#roadmap)
+**Contents:** [Why](#why) · [Install](#install) · [Quick start](#quick-start) · [What it catches](#what-it-catches) · [How it works](#how-it-works) · [AI agents (MCP)](#use-it-with-ai-coding-agents) · [CI](#use-it-in-ci) · [Commands](#commands) · [Security](#security-and-privacy) · [Roadmap](#roadmap) · [Contributors](#contributors)
 
 ## Why
 
@@ -64,6 +64,8 @@ echo $?   # 0 = identical, 1 = something changed
 Stateful flows (POST, PUT, PATCH, DELETE) need a way to reset the database first: `--allow-unsafe --reset-cmd "python scripts/reset_db.py"`.
 
 **Try the full story in ~30 seconds.** `./examples/demo.sh` records a FastAPI app on Pydantic v1 and replays it against [the same app mechanically migrated to v2](examples/shop-v2/app.py). It finds the contract changes, applies [the fixes](examples/shop-v2/app_fixed.py) and replays to green.
+
+**Not using Python?** [`examples/express-v4-v5/`](examples/express-v4-v5/) shows the same flow for an Express 4 → 5 upgrade, and catches two silent Express 5 changes.
 
 ## What it catches
 
@@ -230,6 +232,14 @@ pip install -e ".[dev]"
 pytest              # 200+ tests: diff engine, proxy, streaming, replay and calibration against real FastAPI apps, MCP, CLI
 ruff check src tests
 ```
+
+## Contributors
+
+Thanks to everyone who has contributed to api-shadow. Want to join? Start with a [good first issue](https://github.com/Mehdi-charfi/api-shadow/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+
+<a href="https://github.com/Mehdi-charfi/api-shadow/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=Mehdi-charfi/api-shadow" alt="api-shadow contributors">
+</a>
 
 ## License
 
