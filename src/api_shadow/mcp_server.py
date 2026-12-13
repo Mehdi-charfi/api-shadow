@@ -74,13 +74,21 @@ def tool_list_sessions(ctx: ToolContext) -> dict[str, Any]:
     return {"sessions": sessions, "root": str(ctx.store.root)}
 
 
+def _globs(raw: str | None) -> list[str]:
+    return [p.strip() for p in raw.split(",") if p.strip()] if raw else []
+
+
 def tool_run_replay(
-    ctx: ToolContext, session: str, candidate_url: str, only: str | None = None
+    ctx: ToolContext,
+    session: str,
+    candidate_url: str,
+    only: str | None = None,
+    exclude: str | None = None,
 ) -> dict[str, Any]:
     try:
         exchanges = ctx.store.load(session)
         mask = ctx.store.load_mask(session)
-        cfg = replace(ctx.config, only=[p.strip() for p in only.split(",") if p.strip()] if only else [])
+        cfg = replace(ctx.config, only=_globs(only), exclude=_globs(exclude))
         report = replay(session, exchanges, candidate_url, cfg, mask)
     except (StoreError, ReplayError) as exc:
         return {"ok": False, "error": str(exc)}
@@ -88,12 +96,18 @@ def tool_run_replay(
     ctx.last_target[session] = candidate_url
     data = report.to_dict(max_failures=MAX_FAILURES, compact=True)
     data.pop("passed_with_warnings", None)
-    data["next_step"] = (
-        "All recorded traffic matches. The migration is verified for this session."
-        if report.ok
-        else "Fix the candidate so these differences disappear, then run run_replay again. "
-        "Use get_exchange_diff for the full request and diff of one exchange."
-    )
+    if not report.ok:
+        data["next_step"] = (
+            "Fix the candidate so these differences disappear, then run run_replay again. "
+            "Use get_exchange_diff for the full request and diff of one exchange."
+        )
+    elif report.skipped:
+        data["next_step"] = (
+            f"All compared traffic matches, but {report.skipped} exchange(s) were skipped and not "
+            "verified (see skipped_by_reason)."
+        )
+    else:
+        data["next_step"] = "All recorded traffic matches. The migration is verified for this session."
     return data
 
 
@@ -183,10 +197,13 @@ def build_server(ctx: ToolContext):
         description="Replay every recorded exchange of a session against the candidate API and "
         "return the summary plus the first 20 failures as compact path-based diffs. "
         "`only` is an optional comma-separated list of route globs such as '/orders/*' or "
-        "'POST /orders*'. " + RULES
+        "'POST /orders*'. `exclude` uses the same syntax, is applied after `only`, and reports "
+        "matching exchanges as skipped, never as passed. " + RULES
     )
-    def run_replay(session: str, candidate_url: str, only: str | None = None) -> dict[str, Any]:
-        return tool_run_replay(ctx, session, candidate_url, only)
+    def run_replay(
+        session: str, candidate_url: str, only: str | None = None, exclude: str | None = None
+    ) -> dict[str, Any]:
+        return tool_run_replay(ctx, session, candidate_url, only, exclude)
 
     @server.tool(
         description="Return one exchange in full: the recorded request (so you can reproduce it), "

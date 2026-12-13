@@ -47,6 +47,25 @@ def test_replay_exit_0_on_match(root, tmp_path):
     assert "SKIPPED 1: unsafe method; use --allow-unsafe with --reset-cmd" in result.stdout
 
 
+def test_replay_exclude_counts_as_skipped(root, tmp_path):
+    with serve(make_shop(2, tmp_path / "s.json")) as url:
+        result = run(root, "replay", "-c", url, "-s", "shop", "--json", "--exclude", "/customers/*")
+    assert result.exit_code == 1, result.output
+    data = json.loads(result.stdout)
+    assert data["summary"]["failed"] == 1 and data["summary"]["skipped"] == 2
+    assert data["skipped_by_reason"]["excluded by --exclude '/customers/*'"] == 1
+
+
+def test_replay_exclude_repeatable_and_combined_with_only(root, tmp_path):
+    with serve(make_shop(2, tmp_path / "s.json")) as url:
+        result = run(root, "replay", "-c", url, "-s", "shop", "--only", "/products/*",
+                     "--only", "/customers/*", "--exclude", "/products/*", "--exclude", "GET /customers/*")
+    assert result.exit_code == 1, result.output  # nothing compared is not a pass
+    assert "0 passed · 0 failed · 2 skipped" in result.stdout
+    assert "SKIPPED 1: excluded by --exclude '/products/*'" in result.stdout
+    assert "SKIPPED 1: excluded by --exclude 'GET /customers/*'" in result.stdout
+
+
 def test_replay_text_output_lists_findings(root, tmp_path):
     with serve(make_shop(2, tmp_path / "s.json")) as url:
         result = run(root, "replay", "-c", url, "-s", "shop")

@@ -52,6 +52,7 @@ class ReplayConfig:
     reset_each: bool = False
     header_overrides: dict[str, str | None] = field(default_factory=dict)
     only: list[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)
     fail_fast: bool = False
     allow_remote: bool = False
     timeout: float = 30.0
@@ -116,16 +117,20 @@ def run_reset(cmd: str, timeout: float = 600.0) -> None:
 
 
 def skip_reason(exchange: Mapping[str, Any], cfg: ReplayConfig) -> str | None:
+    excluded_by = matching_pattern(exchange, cfg.exclude)
+    if excluded_by is not None:
+        return f"excluded by --exclude {excluded_by!r}"
     method = str(exchange["request"].get("method", "GET")).upper()
     if method not in SAFE_METHODS and not cfg.allow_unsafe:
         return UNSAFE_SKIP_REASON
     return None
 
 
-def matches_only(exchange: Mapping[str, Any], patterns: Sequence[str]) -> bool:
-    """``--only`` globs match the path (``/orders/*``) or ``METHOD /path`` (``POST /orders*``)."""
-    if not patterns:
-        return True
+def matching_pattern(exchange: Mapping[str, Any], patterns: Sequence[str]) -> str | None:
+    """Return the first route glob that matches the exchange, or ``None``.
+
+    Globs match the path (``/orders/*``) or ``METHOD /path`` (``POST /orders*``).
+    """
     req = exchange["request"]
     method = str(req.get("method", "GET")).upper()
     path = str(req.get("path", "/"))
@@ -134,10 +139,17 @@ def matches_only(exchange: Mapping[str, Any], patterns: Sequence[str]) -> bool:
         if " " in pattern:
             m, _, p = pattern.partition(" ")
             if fnmatch.fnmatchcase(method, m.strip().upper()) and fnmatch.fnmatchcase(path, p.strip()):
-                return True
+                return pattern
         elif fnmatch.fnmatchcase(path, pattern):
-            return True
-    return False
+            return pattern
+    return None
+
+
+def matches_only(exchange: Mapping[str, Any], patterns: Sequence[str]) -> bool:
+    """``--only`` globs match the path (``/orders/*``) or ``METHOD /path`` (``POST /orders*``)."""
+    if not patterns:
+        return True
+    return matching_pattern(exchange, patterns) is not None
 
 
 def select(exchanges: Iterable[Mapping[str, Any]], only: Sequence[str]) -> list[dict[str, Any]]:
@@ -448,7 +460,9 @@ def replay(
         calibrated=bool(mask_data and mask_data.get("calibrated_at")),
         total_selected=len(selected),
     )
-    report.warnings += safety_warnings(cfg, selected)
+    # Excluded exchanges are never sent, so they must not trigger warnings about what replay sends.
+    to_send = [ex for ex in selected if matching_pattern(ex, cfg.exclude) is None]
+    report.warnings += safety_warnings(cfg, to_send)
     if not report.calibrated:
         report.warnings.append(
             "session is not calibrated: timestamps, UUIDs and other per-request values will show up "
@@ -456,7 +470,7 @@ def replay(
         )
     from .redact import redacted_headers_in
 
-    missing = sorted(redacted_headers_in(selected) - set(cfg.header_overrides))
+    missing = sorted(redacted_headers_in(to_send) - set(cfg.header_overrides))
     if missing:
         report.warnings.append(
             f"request header(s) {', '.join(missing)} were redacted when recording; replay sends the "
@@ -464,6 +478,9 @@ def replay(
         )
     if cfg.only and not selected:
         report.warnings.append(f"--only {cfg.only} matched no exchanges")
+    unmatched = [p for p in cfg.exclude if not any(matching_pattern(ex, [p]) for ex in selected)]
+    if unmatched:
+        report.warnings.append(f"--exclude {unmatched} matched no exchanges")
     unordered = list(dict.fromkeys([*cfg.unordered, *((mask_data or {}).get("unordered_arrays") or [])]))
     base_opts = DiffOptions.build(unordered=unordered, strict_headers=cfg.strict_headers,
                                   float_tolerance=cfg.float_tolerance)

@@ -109,6 +109,7 @@ def _replay_config(
     strict_headers: bool,
     strict: bool,
     float_tolerance: float = 0.0,
+    exclude: list[str] | None = None,
 ) -> ReplayConfig:
     if not math.isfinite(float_tolerance) or float_tolerance < 0:
         raise ReplayError("--float-tolerance must be a finite non-negative number")
@@ -129,6 +130,7 @@ def _replay_config(
         reset_each=reset_each,
         header_overrides=overrides,
         only=list(only),
+        exclude=list(exclude or []),
         fail_fast=fail_fast,
         allow_remote=not_local,
         timeout=timeout,
@@ -285,6 +287,7 @@ def replay_cmd(
     session: str = SessionOpt,
     as_json: bool = JsonOpt,
     only: list[str] = typer.Option([], "--only", help="Route glob ('/orders/*' or 'POST /orders*'); repeatable."),
+    exclude: list[str] = typer.Option([], "--exclude", help="Skip routes matching this glob (same syntax as --only, applied after it); repeatable."),
     fail_fast: bool = typer.Option(False, "--fail-fast", help="Stop at the first failure."),
     reset_cmd: str | None = typer.Option(None, "--reset-cmd", help="Shell command run before the replay."),
     reset_each: bool = typer.Option(False, "--reset-each", help="Run --reset-cmd before every exchange."),
@@ -308,9 +311,9 @@ def replay_cmd(
         exchanges = st.load(session)
         mask = st.load_mask(session)
         cfg = _replay_config(
-            only=only, fail_fast=fail_fast, reset_cmd=reset_cmd, reset_each=reset_each,
-            allow_unsafe=allow_unsafe, header=header, not_local=not_local, timeout=timeout,
-            unordered=unordered, strict_headers=strict_headers, strict=strict,
+            only=only, exclude=exclude, fail_fast=fail_fast, reset_cmd=reset_cmd,
+            reset_each=reset_each, allow_unsafe=allow_unsafe, header=header, not_local=not_local,
+            timeout=timeout, unordered=unordered, strict_headers=strict_headers, strict=strict,
             float_tolerance=float_tolerance,
         )
         if not as_json:
