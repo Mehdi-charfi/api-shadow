@@ -15,7 +15,16 @@ from typer.testing import CliRunner
 
 from api_shadow.calibrate import calibrate, merged_mask
 from api_shadow.cli import app as cli_app
-from api_shadow.diff import WARN, DiffOptions, Mask, diff_body, diff_json, parse_path, render_path
+from api_shadow.diff import (
+    WARN,
+    DiffOptions,
+    Mask,
+    diff_body,
+    diff_headers,
+    diff_json,
+    parse_path,
+    render_path,
+)
 from api_shadow.mcp_server import ToolContext, tool_get_exchange_diff
 from api_shadow.proxy import Recorder, create_proxy_app
 from api_shadow.replay import ReplayConfig, replay
@@ -220,3 +229,148 @@ def test_replay_with_nothing_compared_does_not_pass():
     report = replay("s", [make_exchange(1, "POST", "/x")], "http://127.0.0.1:1")
     assert report.compared == 0 and not report.ok and report.exit_code == 1
     assert any("nothing was verified" in w for w in report.warnings)
+
+
+# --------------------------------------------------------------------------- 12. noise keeps its type
+
+
+def _noisy_request_id_app(value):
+    """GET /orders/1 with a fresh request_id per call; ``value`` overrides it (the new API)."""
+    counter = itertools.count()
+
+    async def order(request):
+        rid = f"6f1c2a9e-1b2c-4d5e-8f90-{next(counter):012d}" if value == "uuid" else value
+        body = {"id": 1, "total": 10}
+        if value != "omit":
+            body["request_id"] = rid
+        return JSONResponse(body)
+
+    return Starlette(routes=[Route("/orders/{oid}", order)])
+
+
+def _calibrated_request_id_mask():
+    recorded = [make_exchange(1, "GET", "/orders/1", 200,
+                              {"id": 1, "total": 10, "request_id": "6f1c2a9e-1b2c-4d5e-8f90-aaaaaaaaaaaa"})]
+    with serve(_noisy_request_id_app("uuid")) as url:
+        result = calibrate("s", recorded, url)
+    return recorded, merged_mask({"paths": []}, result)
+
+
+def test_calibrated_noise_records_types():
+    _, mask = _calibrated_request_id_mask()
+    (entry,) = [e for e in mask["paths"] if e["path"] == "$.request_id"]
+    assert entry["types"] == ["str"]
+
+
+@pytest.mark.parametrize(
+    ("new_value", "kind"),
+    [(None, "type_changed"), (42, "type_changed"), ({"v": 1}, "type_changed"), ("omit", "missing_key")],
+)
+def test_noisy_field_changing_type_fails_replay(new_value, kind):
+    """request_id is noise (a new UUID every call), but UUID -> null is a contract change."""
+    recorded, mask = _calibrated_request_id_mask()
+    with serve(_noisy_request_id_app("uuid")) as url:
+        assert replay("s", recorded, url, None, mask).ok  # still a UUID: noise, passes
+    with serve(_noisy_request_id_app(new_value)) as url:
+        report = replay("s", recorded, url, None, mask)
+    assert report.failed == 1 and report.exit_code == 1
+    findings = [f for r in report.results for f in r.findings]
+    assert [(f.path, f.kind) for f in findings] == [("$.request_id", kind)]
+
+
+def test_noise_learned_as_nullable_may_be_null():
+    mask = Mask.from_data({"paths": [{"path": "$.rid", "source": "calibrate", "types": ["null", "str"]}]})
+    assert diff_json({"rid": "a"}, {"rid": None}, DiffOptions(mask=mask)) == []
+    (f,) = diff_json({"rid": "a"}, {"rid": 7}, DiffOptions(mask=mask))
+    assert (f.path, f.kind) == ("$.rid", "type_changed")
+
+
+def test_old_calibrated_mask_without_types_checks_recorded_type():
+    mask = Mask.from_data({"paths": [{"path": "$.rid", "source": "calibrate"}]})
+    assert diff_json({"rid": "a"}, {"rid": "b"}, DiffOptions(mask=mask)) == []
+    assert [f.kind for f in diff_json({"rid": "a"}, {"rid": None}, DiffOptions(mask=mask))] == ["type_changed"]
+
+
+def test_types_any_and_manual_ignore_accept_type_changes():
+    for entry in ({"path": "$.rid", "source": "calibrate", "types": "any"}, {"path": "$.rid", "source": "manual"}):
+        mask = Mask.from_data({"paths": [entry]})
+        assert diff_json({"rid": "a"}, {"rid": None}, DiffOptions(mask=mask)) == []
+
+
+def test_noise_int_and_float_are_one_type():
+    mask = Mask.from_data({"paths": [{"path": "$.n", "source": "calibrate", "types": ["number"]}]})
+    assert diff_json({"n": 1}, {"n": 2.5}, DiffOptions(mask=mask)) == []
+
+
+def _calibrated(**paths):
+    """A mask of calibrated entries: path -> learned types."""
+    return Mask.from_data({"paths": [{"path": p, "source": "calibrate", "types": t} for p, t in paths.items()]})
+
+
+def test_unordered_array_noise_changing_type_fails():
+    mask = _calibrated(**{"$.items[*].rid": ["str"]})
+    opts = DiffOptions.build(mask=mask, unordered=["$.items"])
+    e = {"items": [{"id": 1, "rid": "a"}, {"id": 2, "rid": "b"}]}
+    assert diff_json(e, {"items": [{"id": 2, "rid": "x"}, {"id": 1, "rid": "y"}]}, opts) == []
+    (f,) = diff_json(e, {"items": [{"id": 2, "rid": None}, {"id": 1, "rid": "y"}]}, opts)
+    assert (f.path, f.kind, f.actual) == ("$.items[*].rid", "type_changed", "null")
+    (f,) = diff_json(e, {"items": [{"id": 2}, {"id": 1, "rid": "y"}]}, opts)
+    assert (f.path, f.kind) == ("$.items[*].rid", "missing_key")
+
+
+def test_unordered_array_noise_learned_nullable_and_float_tolerance():
+    mask = _calibrated(**{"$.items[*].rid": ["null", "str"]})
+    opts = DiffOptions.build(mask=mask, unordered=["$.items"], float_tolerance=0.01)
+    e = {"items": [{"p": 1.0, "rid": "a"}]}
+    assert diff_json(e, {"items": [{"p": 1.001, "rid": None}]}, opts) != []  # only the tolerance warning
+    assert all(f.severity == WARN for f in diff_json(e, {"items": [{"p": 1.001, "rid": None}]}, opts))
+    (f,) = diff_json(e, {"items": [{"p": 1.0, "rid": 5}]}, opts)
+    assert f.kind == "type_changed"
+
+
+def test_noisy_header_that_disappears_fails():
+    mask = _calibrated(**{"header:x-request-id": ["str"]})
+    opts = DiffOptions(mask=mask, strict_headers=True)
+    e = {"content-type": "application/json", "x-request-id": "abc"}
+    assert diff_headers(e, {"content-type": "application/json", "x-request-id": "xyz"}, opts) == []
+    (f,) = diff_headers(e, {"content-type": "application/json"}, opts)
+    assert (f.path, f.kind) == ("header:x-request-id", "header_missing")
+
+
+def test_noisy_header_learned_optional_and_manual_ignore_accept_absence():
+    e, a = {"x-request-id": "abc"}, {}
+    for mask in (_calibrated(**{"header:x-request-id": ["missing", "str"]}), Mask.of(["header:x-request-id"])):
+        assert diff_headers(e, a, DiffOptions(mask=mask, strict_headers=True)) == []
+
+
+def test_noisy_meaningful_header_and_cookie_presence():
+    mask = _calibrated(**{"header:location": ["str"], "cookie:sid": ["str"]})
+    opts = DiffOptions(mask=mask)
+    e = {"location": "/a/1", "set-cookie": "sid=1; Path=/"}
+    assert diff_headers(e, {"location": "/a/2", "set-cookie": "sid=2; Path=/x"}, opts) == []
+    findings = diff_headers(e, {}, opts)
+    assert sorted((f.path, f.kind) for f in findings) == [("cookie:sid", "cookie_missing"), ("header:location", "header_missing")]
+
+
+def test_calibration_learns_header_presence_and_replay_flags_a_dropped_header():
+    counter = itertools.count()
+
+    def app(send_header):
+        async def health(request):
+            headers = {"x-request-id": f"r{next(counter)}"} if send_header else {}
+            return JSONResponse({"ok": True}, headers=headers)
+
+        return Starlette(routes=[Route("/health", health)])
+
+    recorded = [make_exchange(1, "GET", "/health", 200, {"ok": True},
+                              headers={"content-type": "application/json", "x-request-id": "r-old"})]
+    with serve(app(True)) as url:
+        mask = merged_mask({"paths": []}, calibrate("s", recorded, url))
+    (entry,) = [e for e in mask["paths"] if e["path"] == "header:x-request-id"]
+    assert entry["types"] == ["str"]
+    cfg = ReplayConfig(strict_headers=True)
+    with serve(app(True)) as url:
+        assert replay("s", recorded, url, cfg, mask).ok
+    with serve(app(False)) as url:
+        report = replay("s", recorded, url, cfg, mask)
+    assert [(f.path, f.kind) for r in report.results for f in r.findings] == [("header:x-request-id", "header_missing")]

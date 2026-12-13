@@ -106,6 +106,7 @@ The engine is general. It catches any change in status, headers or body:
 **Calibrate.** The session is replayed against the old API twice. Any path that differs between the recording, run 1 and run 2 goes into the noise mask, which has these rules:
 - Noise is **scoped to the route** it was seen on, so a volatile `$.id` on `POST /orders` doesn't hide a real change to `$.id` on `GET /users/{id}`.
 - A **status code is never noise**. An exchange whose status the old API can't reproduce is reported as *unstable* and contributes nothing to the mask.
+- Noise **keeps its type**. The mask records the JSON types each noisy path was seen with, so replay ignores a new `request_id` value but still fails when the UUID turns into `null`, a number, or disappears. This holds inside unordered arrays too, and a noisy header or cookie must still be sent.
 - Paths that changed since recording but are stable across runs are flagged as likely **state drift**.
 
 **Replay.** Every exchange is sent to the new API, compared to the recording, and filtered through the mask. The comparison is ordered: status, then meaningful headers, then a deep JSON diff. Object key order is ignored. Arrays are compared by index, or as multisets with `--unordered-arrays`. The JSON parser keeps every number exactly: if a value can't round-trip as a float, the body is compared as exact text, so no precision is lost silently.

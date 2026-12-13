@@ -4,6 +4,10 @@ A path is noisy when its value differs between the recording, run A and run B. N
 scoped to the route (``GET /orders/{id}``) it was observed on, so a volatile ``$.id`` on one
 endpoint never hides a real change to ``$.id`` on another.
 
+A noisy path keeps the types it was seen with (``"types"``): replay ignores its value but
+still fails when it turns into another type, e.g. a UUID that becomes ``null``, or when a
+noisy header or cookie stops being sent (``str`` = present, ``missing`` = absent).
+
 The status code is never masked. If the baseline cannot reproduce a recorded status, the
 exchange is reported as *unstable* instead: that is a state problem, not noise.
 """
@@ -16,9 +20,18 @@ from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from .diff import DiffOptions, diff_responses, generalize, short_repr
+from .diff import (
+    DiffOptions,
+    diff_responses,
+    generalize,
+    parse_path,
+    parse_set_cookie,
+    shape_type,
+    short_repr,
+    values_at,
+)
 from .replay import ReplayConfig, capture, select
-from .store import route_key, utc_now_iso
+from .store import header_values, route_key, utc_now_iso
 
 PAIRS = ("recorded~run1", "recorded~run2", "run1~run2")
 
@@ -49,6 +62,7 @@ class NoisyPath:
     exchanges: set[str] = field(default_factory=set)
     example: tuple[Any, Any] | None = None
     volatile: bool = False
+    types: set[str] = field(default_factory=set)  # JSON types seen (headers: str/missing)
 
     @property
     def drift_only(self) -> bool:
@@ -68,6 +82,8 @@ class NoisyPath:
             "seen_in": sorted(self.seen_in),
             "exchanges": len(self.exchanges),
         }
+        if self.types:
+            entry["types"] = sorted(self.types)
         if self.example:
             entry["example"] = [short_repr(self.example[0], 60), short_repr(self.example[1], 60)]
         if self.drift_only:
@@ -151,7 +167,7 @@ def calibrate(
         req = ex["request"]
         route = route_key(str(req.get("method", "GET")), str(req.get("path", "/")))
         versions = [("recorded", ex["response"])] + [(f"run{i + 1}", o) for i, o in enumerate(observed)]
-        pending: list[tuple[str, str, Any]] = []
+        pending: list[tuple[str, str, Any, Mapping[str, Any], Mapping[str, Any]]] = []
         unstable = None
         for i in range(len(versions)):
             for j in range(i + 1, len(versions)):
@@ -162,7 +178,7 @@ def calibrate(
                         f"{name_a} vs {b.get('status')} in {name_b}"
                     )
                     break
-                pending += [(name_a, name_b, f) for f in diff_responses(a, b, raw)]
+                pending += [(name_a, name_b, f, a, b) for f in diff_responses(a, b, raw)]
             if unstable:
                 break
         if unstable:
@@ -170,7 +186,7 @@ def calibrate(
             result.unstable[ex_id] = unstable
             continue
         result.calibrated += 1
-        for name_a, name_b, finding in pending:
+        for name_a, name_b, finding, a, b in pending:
             path = generalize(finding.path)
             key = (route, path)
             noisy = result.noisy.get(key)
@@ -182,6 +198,7 @@ def calibrate(
             noisy.kinds.add(finding.kind)
             noisy.seen_in.add(f"{name_a}~{name_b}")
             noisy.exchanges.add(ex_id)
+            noisy.types |= _types_at(finding.path, a, b)
         result.routes.add(route)
 
     _prune_covered(result)
@@ -207,6 +224,31 @@ def calibrate(
     if result.calibrated == 0:
         result.warnings.append("no exchange could be calibrated (all skipped or failed)")
     return result
+
+
+def _types_at(path: str, *responses: Mapping[str, Any]) -> set[str]:
+    """Types at ``path`` in each response: JSON types in the body (``missing`` if absent);
+    ``str`` or ``missing`` for a header or cookie."""
+    kind, _, name = path.partition(":")
+    if kind in ("header", "cookie"):
+        present = set()
+        for response in responses:
+            headers = response.get("headers") or {}
+            if kind == "header":
+                present.add(bool(header_values(headers, name)))
+            else:
+                names = {parse_set_cookie(v)[0].lower() for v in header_values(headers, "set-cookie")}
+                present.add(name in names)
+        return {"str" if p else "missing" for p in present}
+    if not path.startswith("$"):
+        return set()
+    segs = parse_path(path)
+    types: set[str] = set()
+    for response in responses:
+        body = response.get("body") or {}
+        if body.get("encoding") == "json":
+            types |= {shape_type(v) for v in values_at(body.get("data"), segs)}
+    return types
 
 
 def _prune_covered(result: CalibrationResult) -> None:
