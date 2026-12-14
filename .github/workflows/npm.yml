@@ -32,6 +32,8 @@ jobs:
         include:
           - { key: linux-x64, runner: ubuntu-22.04 }
           - { key: linux-arm64, runner: ubuntu-22.04-arm }
+          - { key: linux-x64-musl, runner: ubuntu-22.04, musl: true }
+          - { key: linux-arm64-musl, runner: ubuntu-22.04-arm, musl: true }
           - { key: darwin-x64, runner: macos-15-intel }
           - { key: darwin-arm64, runner: macos-15 }
           - { key: win32-x64, runner: windows-2022 }
@@ -48,12 +50,25 @@ jobs:
           node-version: "22"
 
       - name: Build the standalone program
+        if: ${{ !matrix.musl }}
         run: |
           python -m pip install --upgrade pip
           # Prebuilt wheels only for cryptography: a source build links a newer OpenSSL than
           # the one PyInstaller bundles from Python, and fails at start-up (seen on macOS x64).
           python -m pip install --only-binary=cryptography . "pyinstaller>=6.10,<7"
           python scripts/build_binary.py
+
+      # Alpine (musl) builds run in a container on the glibc runner: the frozen program
+      # must link musl, so it is built by Alpine's Python, not the runner's.
+      - name: Build the standalone program (Alpine / musl)
+        if: ${{ matrix.musl }}
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work python:3.12-alpine sh -euc '
+            apk add --no-cache binutils
+            python -m pip install --upgrade pip
+            python -m pip install --only-binary=cryptography . "pyinstaller>=6.10,<7"
+            python scripts/build_binary.py
+          '
 
       - name: Pack the npm packages
         run: |
@@ -65,6 +80,7 @@ jobs:
           ls -l packs
 
       - name: Install the packages like a user would
+        if: ${{ !matrix.musl }}
         run: |
           mkdir -p "$RUNNER_TEMP/proj"
           cp packs/*.tgz "$RUNNER_TEMP/proj/"
@@ -76,17 +92,38 @@ jobs:
           npx api-shadow-cli --version
 
       - name: MCP handshake through npx
+        if: ${{ !matrix.musl }}
         run: node scripts/npm_smoke.mjs node "$RUNNER_TEMP/proj/node_modules/api-shadow-cli/bin/api-shadow.js"
 
       # Not on Windows runners: Git Bash's `kill` ends the Node launcher outright there, so the
       # demo cannot stop the recording proxy. (A real Ctrl+C reaches both processes.)
       - name: Express 4 -> 5 demo, with no Python on the PATH for api-shadow
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && !matrix.musl
         run: |
           (cd examples/express-v4-v5/v4 && npm ci)
           (cd examples/express-v4-v5/v5 && npm ci)
           API_SHADOW_BIN="node $RUNNER_TEMP/proj/node_modules/api-shadow-cli/bin/api-shadow.js" \
             bash examples/express-v4-v5/demo.sh
+
+      # The musl packages only install and run on Alpine, so the same checks as above
+      # (install, --version, MCP handshake, Express demo) run in a Node Alpine container.
+      - name: Install and test the packages on Alpine (musl)
+        if: ${{ matrix.musl }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/proj"
+          cp packs/*.tgz "$RUNNER_TEMP/proj/"
+          docker run --rm -v "$RUNNER_TEMP/proj:/proj" -v "$PWD:/work" -w /proj node:22-alpine sh -euc '
+            apk add --no-cache bash
+            npm init -y > /dev/null
+            npm install ./*.tgz
+            npx api-shadow --version
+            npx api-shadow-cli --version
+            node /work/scripts/npm_smoke.mjs node /proj/node_modules/api-shadow-cli/bin/api-shadow.js
+            (cd /work/examples/express-v4-v5/v4 && npm ci)
+            (cd /work/examples/express-v4-v5/v5 && npm ci)
+            API_SHADOW_BIN="node /proj/node_modules/api-shadow-cli/bin/api-shadow.js" \
+              bash /work/examples/express-v4-v5/demo.sh
+          '
 
       - uses: actions/upload-artifact@v4
         with:
