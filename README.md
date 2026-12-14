@@ -69,7 +69,7 @@ api-shadow replay --candidate http://localhost:8001 --session checkout
 echo $?   # 0 = identical, 1 = something changed
 ```
 
-Stateful flows (POST, PUT, PATCH, DELETE) need a way to reset the database first: `--allow-unsafe --reset-cmd "python scripts/reset_db.py"`.
+Stateful flows (POST, PUT, PATCH, DELETE) need a way to reset the database first: `--allow-unsafe --reset-cmd "python scripts/reset_db.py"`. Any command works, e.g. `--reset-cmd "npm run db:reset"`.
 
 **Try the full story in ~30 seconds.** `./examples/demo.sh` records a FastAPI app on Pydantic v1 and replays it against [the same app mechanically migrated to v2](examples/shop-v2/app.py). It finds the contract changes, applies [the fixes](examples/shop-v2/app_fixed.py) and replays to green.
 
@@ -252,6 +252,18 @@ pip install -e ".[dev]"
 pytest              # 200+ tests: diff engine, proxy, streaming, replay and calibration against real FastAPI apps, MCP, CLI
 ruff check src tests
 ```
+
+To build and try the npm package locally (needs Node.js 18+):
+
+```sh
+pip install pyinstaller
+python scripts/build_binary.py                                     # standalone program in build/binary/api-shadow/
+python scripts/npm_stage.py platform linux-x64 build/binary/api-shadow dist-npm   # your platform: linux-x64, linux-arm64, darwin-x64, darwin-arm64 or win32-x64
+python scripts/npm_stage.py main dist-npm
+node scripts/npm_smoke.mjs build/binary/api-shadow/api-shadow      # --version and an MCP handshake (api-shadow.exe on Windows)
+```
+
+Releases publish to PyPI, npm and the MCP Registry from GitHub Actions; the version comes from `pyproject.toml`.
 
 ## Contributors
 
