@@ -120,6 +120,28 @@ def test_missing_key_error_and_extra_key_warn():
     assert kinds(diff_json(e, a)) == [("$.b", "missing_key", ERROR), ("$.c", "extra_key", WARN)]
 
 
+def test_rename_hint_on_missing_and_extra_key_with_same_value():
+    findings = diff_json({"user": {"fullName": "Ada Lovelace"}}, {"user": {"full_name": "Ada Lovelace"}})
+    assert kinds(findings) == [
+        ("$.user.fullName", "missing_key", ERROR),
+        ("$.user.full_name", "extra_key", WARN),
+    ]
+    for f in findings:
+        assert "probably renamed `fullName` -> `full_name`" in f.hint
+
+
+def test_no_rename_hint_when_value_match_is_ambiguous():
+    findings = diff_json({"a": 1, "b": 1}, {"c": 1})
+    assert all(f.hint is None for f in findings)
+    findings = diff_json({"a": 1}, {"b": 1, "c": 1})
+    assert all(f.hint is None for f in findings)
+
+
+def test_no_rename_hint_for_null_values():
+    findings = diff_json({"a": None}, {"b": None})
+    assert all("renamed" not in (f.hint or "") for f in findings)
+
+
 def test_extra_key_alone_is_not_a_failure():
     findings = diff_json({"a": 1}, {"a": 1, "new": 2})
     assert not has_errors(findings)
