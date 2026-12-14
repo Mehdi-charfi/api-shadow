@@ -8,6 +8,9 @@
 #
 # Run from repository root:
 #   bash examples/express-v4-v5/demo.sh
+#
+# Without Python, using the npm package (or any api-shadow command):
+#   API_SHADOW_BIN="npx -y api-shadow-cli" bash examples/express-v4-v5/demo.sh
 
 set -euo pipefail
 
@@ -25,25 +28,32 @@ export API_SHADOW_ROOT="$HERE/.api-shadow"
 bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 step() { printf '\n\033[1;36m$ %s\033[0m\n' "$*"; }
 
-# ---------------------------------------------------------------- Python environment
+# ---------------------------------------------------------------- api-shadow command
 
-if [ -n "${API_SHADOW_PYTHON:-}" ]; then
-    SHADOW_PYTHON="$API_SHADOW_PYTHON"
-elif [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
-    SHADOW_PYTHON="$ROOT/.venv/Scripts/python.exe"
-elif [ -x "$ROOT/.venv/bin/python" ]; then
-    SHADOW_PYTHON="$ROOT/.venv/bin/python"
-elif command -v python3 >/dev/null 2>&1; then
-    SHADOW_PYTHON="$(command -v python3)"
-elif command -v python >/dev/null 2>&1; then
-    SHADOW_PYTHON="$(command -v python)"
+if [ -n "${API_SHADOW_BIN:-}" ] && [ -f "$API_SHADOW_BIN" ]; then
+    SHADOW_CMD=("$API_SHADOW_BIN")  # a path to the program, spaces allowed
+elif [ -n "${API_SHADOW_BIN:-}" ]; then
+    read -r -a SHADOW_CMD <<< "$API_SHADOW_BIN"  # a command line, e.g. "npx -y api-shadow-cli"
 else
-    echo "Python not found. Install Python and the api-shadow project first."
-    exit 1
+    if [ -n "${API_SHADOW_PYTHON:-}" ]; then
+        SHADOW_PYTHON="$API_SHADOW_PYTHON"
+    elif [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
+        SHADOW_PYTHON="$ROOT/.venv/Scripts/python.exe"
+    elif [ -x "$ROOT/.venv/bin/python" ]; then
+        SHADOW_PYTHON="$ROOT/.venv/bin/python"
+    elif command -v python3 >/dev/null 2>&1; then
+        SHADOW_PYTHON="$(command -v python3)"
+    elif command -v python >/dev/null 2>&1; then
+        SHADOW_PYTHON="$(command -v python)"
+    else
+        echo "api-shadow not found. Set API_SHADOW_BIN=\"npx -y api-shadow-cli\" or install the Python package."
+        exit 1
+    fi
+    SHADOW_CMD=("$SHADOW_PYTHON" -m api_shadow)
 fi
 
 shadow() {
-    "$SHADOW_PYTHON" -m api_shadow "$@"
+    "${SHADOW_CMD[@]}" "$@"
 }
 
 # ---------------------------------------------------------------- Process helpers
@@ -97,7 +107,16 @@ cleanup() {
 trap cleanup EXIT
 
 wait_for_server() {
-    "$SHADOW_PYTHON" "$ROOT/examples/_wait.py" "$1"
+    # A TCP connect only (no HTTP request), so waiting on the proxy records nothing.
+    node -e '
+        const net = require("net"), port = Number(process.argv[1]), deadline = Date.now() + 30000;
+        (function attempt() {
+            const s = net.connect(port, "127.0.0.1", () => { s.end(); process.exit(0); });
+            s.on("error", () => Date.now() > deadline
+                ? (console.error("timed out waiting for port " + port), process.exit(1))
+                : setTimeout(attempt, 100));
+        })();
+    ' "$1"
 }
 
 # ---------------------------------------------------------------- Initial setup
@@ -133,7 +152,7 @@ wait_for_server "$V4_PORT"
 
 step "Starting api-shadow proxy on port $PROXY_PORT"
 
-start_process proxy "$SHADOW_PYTHON" -m api_shadow record \
+start_process proxy "${SHADOW_CMD[@]}" record \
     --target "http://127.0.0.1:$V4_PORT" \
     --port "$PROXY_PORT" \
     --session "$SESSION"

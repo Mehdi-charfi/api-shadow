@@ -1,0 +1,36 @@
+{
+  "name": "api-shadow-cli",
+  "version": "0.0.0-dev",
+  "description": "Record real HTTP traffic against your API, replay it against the new version and get a precise, noise-filtered diff. Works with Express, Fastify, NestJS or any HTTP server. No Python needed.",
+  "keywords": [
+    "api",
+    "testing",
+    "regression",
+    "replay",
+    "diff",
+    "express",
+    "migration",
+    "contract",
+    "mcp",
+    "cli"
+  ],
+  "homepage": "https://github.com/Mehdi-charfi/api-shadow#readme",
+  "bugs": "https://github.com/Mehdi-charfi/api-shadow/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mehdi-charfi/api-shadow.git",
+    "directory": "npm/api-shadow-cli"
+  },
+  "license": "MIT",
+  "bin": {
+    "api-shadow": "bin/api-shadow.js",
+    "api-shadow-cli": "bin/api-shadow.js"
+  },
+  "files": [
+    "bin/api-shadow.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {}
+}

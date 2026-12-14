@@ -14,9 +14,11 @@
   <a href="https://github.com/Mehdi-charfi/api-shadow/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Mehdi-charfi/api-shadow/ci.yml?branch=main&style=flat&colorA=111111&colorB=3a6df0&label=CI" alt="CI status"></a>
   <a href="https://github.com/Mehdi-charfi/api-shadow/stargazers"><img src="https://img.shields.io/github/stars/Mehdi-charfi/api-shadow?style=flat&colorA=111111&colorB=3a6df0" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-3a6df0?style=flat&labelColor=111111" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/node-18%2B-3a6df0?style=flat&labelColor=111111" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/MCP-server-3a6df0?style=flat&labelColor=111111" alt="MCP server">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a6df0?style=flat&labelColor=111111" alt="MIT license"></a>
   <a href="https://pypi.org/project/api-shadow/"><img src="https://img.shields.io/pypi/v/api-shadow?style=flat&colorA=111111&colorB=3a6df0" alt="PyPI version"></a>
+  <a href="https://www.npmjs.com/package/api-shadow-cli"><img src="https://img.shields.io/npm/v/api-shadow-cli?style=flat&colorA=111111&colorB=3a6df0&label=npm" alt="npm version"></a>
 </p>
 
 > A reverse proxy records what your API really receives and returns. api-shadow replays those requests against the old version twice to learn what is noise (timestamps, UUIDs, request ids), then against the new version, and reports every real difference as a path: `$.price  type_changed  12.5 (float) → "12.50" (str)`. It exits `1` on any difference, so it works as a CI gate. It also ships an MCP server, so your AI agent can't call a migration "done" while anything differs.
@@ -44,7 +46,13 @@ pip install api-shadow             # or: uv tool install api-shadow  /  pipx ins
 api-shadow --version
 ```
 
-Python 3.10+, on Linux, macOS and Windows. It needs no service, daemon or account.
+**Node.js projects (Express, Fastify, NestJS, Koa):** no Python needed. The [`api-shadow-cli`](https://www.npmjs.com/package/api-shadow-cli) npm package ships a prebuilt program for your platform:
+
+```sh
+npx api-shadow-cli --version       # or: npm install --save-dev api-shadow-cli, then npx api-shadow
+```
+
+It runs on Linux, macOS and Windows, with Python 3.10+ or Node.js 18+. It needs no service, daemon or account.
 
 ## Quick start
 
@@ -65,7 +73,7 @@ Stateful flows (POST, PUT, PATCH, DELETE) need a way to reset the database first
 
 **Try the full story in ~30 seconds.** `./examples/demo.sh` records a FastAPI app on Pydantic v1 and replays it against [the same app mechanically migrated to v2](examples/shop-v2/app.py). It finds the contract changes, applies [the fixes](examples/shop-v2/app_fixed.py) and replays to green.
 
-**Not using Python?** [`examples/express-v4-v5/`](examples/express-v4-v5/) shows the same flow for an Express 4 → 5 upgrade, and catches two silent Express 5 changes.
+**Not using Python?** Run every command with `npx api-shadow-cli` instead of `api-shadow`; nothing else changes. [`examples/express-v4-v5/`](examples/express-v4-v5/) shows the same flow for an Express 4 → 5 upgrade, and catches two silent Express 5 changes.
 
 ## What it catches
 
@@ -144,6 +152,7 @@ The engine is general. It catches any change in status, headers or body:
 
 ```sh
 api-shadow setup        # writes the MCP config for Claude Code, Cursor and Antigravity in this project
+npx api-shadow-cli setup   # the same from npm: the config then starts the server with npx
 ```
 
 This writes or merges `.mcp.json` (Claude Code), `.cursor/mcp.json` (Cursor) and `.agents/mcp_config.json` (Antigravity). Your other servers are kept, and running it again changes nothing. Add `--dry-run` to preview the changes, or `--client claude` to target one tool.
@@ -183,9 +192,19 @@ git add tests/shadow
 - run: api-shadow --root tests/shadow replay --candidate http://localhost:8001 --session main
 ```
 
+The same gate for a Node.js API, with no Python setup:
+
+```yaml
+- run: npm ci
+- run: PORT=8001 node server.js &                  # the PR's version of the API
+- run: npx api-shadow-cli --root tests/shadow replay --candidate http://localhost:8001 --session main
+```
+
 Add `--junit report.xml` to show the results in your CI dashboard (GitHub, GitLab, Jenkins), `--markdown "$GITHUB_STEP_SUMMARY"` to append a readable summary to the GitHub Actions job summary, `--json` to get a machine-readable report, and `--fail-fast` to stop at the first failure. The exit codes are `0` for identical, `1` for a difference, and `2` for a usage or environment error.
 
 ## Commands
+
+From npm, run each command as `npx api-shadow-cli ...` (or `npx api-shadow ...` once it is a dev dependency).
 
 | Command | What it does |
 | --- | --- |

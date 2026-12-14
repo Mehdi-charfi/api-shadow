@@ -12,6 +12,8 @@ Existing servers and settings in those files are preserved. Running it twice cha
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import sys
 from collections.abc import Sequence
@@ -52,8 +54,23 @@ class Change:
         return {"client": self.client, "path": str(self.path), "status": self.status, "entry": self.entry}
 
 
+# Set by the npm launcher (npm/api-shadow-cli/bin/api-shadow.js) to "api-shadow-cli@<version>".
+NPM_ENV = "API_SHADOW_NPM"
+_NPM_SPEC = re.compile(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*@\d+\.\d+\.\d+[0-9A-Za-z.+-]*$")
+
+
 def server_command() -> tuple[str, list[str]]:
-    """The command that starts api-shadow: the console script if on PATH, else ``python -m``."""
+    """The command that starts api-shadow.
+
+    Started from the npm package: ``npx -y api-shadow-cli@<version>``, pinned to the running
+    version (the npx cache path it runs from is temporary). Otherwise the console script if
+    it is on PATH, else ``python -m api_shadow``.
+    """
+    spec = os.environ.get(NPM_ENV, "")
+    if _NPM_SPEC.match(spec):
+        if sys.platform == "win32":  # MCP clients on Windows cannot spawn npx.cmd directly
+            return "cmd", ["/c", "npx", "-y", spec]
+        return "npx", ["-y", spec]
     exe = shutil.which("api-shadow")
     if exe:
         return "api-shadow", []
