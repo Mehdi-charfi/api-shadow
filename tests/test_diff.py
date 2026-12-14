@@ -254,6 +254,41 @@ def test_decimal_string_format_change():
     assert "Decimal places" in f.hint
 
 
+def test_express5_query_parser_bracket_keys_hint():
+    """Express 5's 'simple' query parser leaves `filter[name]` un-nested."""
+    findings = diff_json(
+        {"query": {"filter": {"active": "true", "name": "saif"}}},
+        {"query": {"filter[name]": "saif"}},
+    )
+    by_kind = {f.kind: f for f in findings}
+    assert by_kind["missing_key"].path == "$.query.filter"
+    assert "simple' query parser" in by_kind["missing_key"].hint
+    assert "query parser', 'extended'" in by_kind["missing_key"].hint
+    assert by_kind["extra_key"].hint == by_kind["missing_key"].hint
+
+
+def test_bracket_keys_without_matching_subkey_have_no_express_hint():
+    findings = diff_json(
+        {"query": {"filter": {"active": "true"}}},
+        {"query": {"filter[name]": "saif"}},
+    )
+    assert all(f.hint is None for f in findings)
+
+
+def test_express5_wildcard_param_segments_hint():
+    """path-to-regexp v8 returns a wildcard param as an array of segments."""
+    (f,) = diff_json({"path": "images/photo.png"}, {"path": ["images", "photo.png"]})
+    assert (f.kind, f.severity) == ("type_changed", ERROR)
+    assert "wildcard param is now an array of path segments" in f.hint
+    assert "join('/')" in f.hint
+
+
+def test_string_to_unrelated_array_has_no_wildcard_hint():
+    (f,) = diff_json({"path": "images/photo.png"}, {"path": ["images", "other.png"]})
+    assert f.kind == "type_changed"
+    assert f.hint is None
+
+
 def test_number_format_int_vs_float_is_warn():
     (f,) = diff_json({"n": 1}, {"n": 1.0})
     assert (f.kind, f.severity) == ("number_format_changed", WARN)
