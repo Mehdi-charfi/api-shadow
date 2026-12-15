@@ -1,0 +1,10 @@
+{
+  "name": "api-shadow-fastify-v5",
+  "private": true,
+  "scripts": {
+    "start": "node app.js"
+  },
+  "dependencies": {
+    "fastify": "^5.12.9"
+  }
+}
