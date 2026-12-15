@@ -14,6 +14,7 @@ on:
       - "scripts/npm_stage.py"
       - "scripts/npm_smoke.mjs"
       - "examples/express-v4-v5/**"
+      - "examples/fastify-v4-v5/**"
       - "src/api_shadow/setup_mcp.py"
       - "pyproject.toml"
       - ".github/workflows/npm.yml"
@@ -87,6 +88,14 @@ jobs:
           (cd examples/express-v4-v5/v5 && npm ci)
           API_SHADOW_BIN="node $RUNNER_TEMP/proj/node_modules/api-shadow-cli/bin/api-shadow.js" \
             bash examples/express-v4-v5/demo.sh
+
+      - name: Fastify 4 -> 5 demo, with no Python on the PATH for api-shadow
+        if: runner.os != 'Windows'
+        run: |
+          (cd examples/fastify-v4-v5/v4 && npm ci)
+          (cd examples/fastify-v4-v5/v5 && npm ci)
+          API_SHADOW_BIN="node $RUNNER_TEMP/proj/node_modules/api-shadow-cli/bin/api-shadow.js" \
+            bash examples/fastify-v4-v5/demo.sh
 
       - uses: actions/upload-artifact@v4
         with:
