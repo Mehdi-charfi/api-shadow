@@ -73,7 +73,7 @@ Stateful flows (POST, PUT, PATCH, DELETE) need a way to reset the database first
 
 **Try the full story in ~30 seconds.** `./examples/demo.sh` records a FastAPI app on Pydantic v1 and replays it against [the same app mechanically migrated to v2](examples/shop-v2/app.py). It finds the contract changes, applies [the fixes](examples/shop-v2/app_fixed.py) and replays to green.
 
-**Not using Python?** Run every command with `npx api-shadow-cli` instead of `api-shadow`; nothing else changes. [`examples/express-v4-v5/`](examples/express-v4-v5/) shows the same flow for an Express 4 → 5 upgrade, and catches two silent Express 5 changes.
+**Not using Python?** Run every command with `npx api-shadow-cli` instead of `api-shadow`; nothing else changes. [`examples/express-v4-v5/`](examples/express-v4-v5/) shows the same flow for an Express 4 → 5 upgrade, and catches two silent Express 5 changes. [`examples/fastify-v4-v5/`](examples/fastify-v4-v5/) does the same for Fastify 4 → 5, where a `;` stops starting the query string.
 
 ## What it catches
 

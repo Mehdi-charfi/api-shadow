@@ -120,6 +120,28 @@ def test_missing_key_error_and_extra_key_warn():
     assert kinds(diff_json(e, a)) == [("$.b", "missing_key", ERROR), ("$.c", "extra_key", WARN)]
 
 
+def test_rename_hint_on_missing_and_extra_key_with_same_value():
+    findings = diff_json({"user": {"fullName": "Ada Lovelace"}}, {"user": {"full_name": "Ada Lovelace"}})
+    assert kinds(findings) == [
+        ("$.user.fullName", "missing_key", ERROR),
+        ("$.user.full_name", "extra_key", WARN),
+    ]
+    for f in findings:
+        assert "probably renamed `fullName` -> `full_name`" in f.hint
+
+
+def test_no_rename_hint_when_value_match_is_ambiguous():
+    findings = diff_json({"a": 1, "b": 1}, {"c": 1})
+    assert all(f.hint is None for f in findings)
+    findings = diff_json({"a": 1}, {"b": 1, "c": 1})
+    assert all(f.hint is None for f in findings)
+
+
+def test_no_rename_hint_for_null_values():
+    findings = diff_json({"a": None}, {"b": None})
+    assert all("renamed" not in (f.hint or "") for f in findings)
+
+
 def test_extra_key_alone_is_not_a_failure():
     findings = diff_json({"a": 1}, {"a": 1, "new": 2})
     assert not has_errors(findings)
@@ -230,6 +252,41 @@ def test_decimal_string_format_change():
     (f,) = diff_json({"price": "12.5"}, {"price": "12.50"})
     assert f.kind == "value_changed"
     assert "Decimal places" in f.hint
+
+
+def test_express5_query_parser_bracket_keys_hint():
+    """Express 5's 'simple' query parser leaves `filter[name]` un-nested."""
+    findings = diff_json(
+        {"query": {"filter": {"active": "true", "name": "saif"}}},
+        {"query": {"filter[name]": "saif"}},
+    )
+    by_kind = {f.kind: f for f in findings}
+    assert by_kind["missing_key"].path == "$.query.filter"
+    assert "simple' query parser" in by_kind["missing_key"].hint
+    assert "query parser', 'extended'" in by_kind["missing_key"].hint
+    assert by_kind["extra_key"].hint == by_kind["missing_key"].hint
+
+
+def test_bracket_keys_without_matching_subkey_have_no_express_hint():
+    findings = diff_json(
+        {"query": {"filter": {"active": "true"}}},
+        {"query": {"filter[name]": "saif"}},
+    )
+    assert all(f.hint is None for f in findings)
+
+
+def test_express5_wildcard_param_segments_hint():
+    """path-to-regexp v8 returns a wildcard param as an array of segments."""
+    (f,) = diff_json({"path": "images/photo.png"}, {"path": ["images", "photo.png"]})
+    assert (f.kind, f.severity) == ("type_changed", ERROR)
+    assert "wildcard param is now an array of path segments" in f.hint
+    assert "join('/')" in f.hint
+
+
+def test_string_to_unrelated_array_has_no_wildcard_hint():
+    (f,) = diff_json({"path": "images/photo.png"}, {"path": ["images", "other.png"]})
+    assert f.kind == "type_changed"
+    assert f.hint is None
 
 
 def test_number_format_int_vs_float_is_warn():

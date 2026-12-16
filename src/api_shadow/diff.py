@@ -784,6 +784,63 @@ def _check_masked_shape(e: Any, a: Any, segs: list[str | int], opts: DiffOptions
         out.append(Finding("type_changed", path, ERROR, e, a, f"{note}, but its type changed: {te} -> {ta}"))
 
 
+def _express_query_hints(e: dict, a: dict, segs: list[str | int], opts: DiffOptions) -> dict[str, str]:
+    """Hint when a nested object key disappears and bracket keys appear instead: Express 5
+    switched the default query parser from 'extended' (qs) to 'simple', so `?filter[name]=x`
+    no longer nests. Only fires when a bracket subkey matches a key of the missing object,
+    so unrelated bracket-shaped keys on other APIs stay unhinted."""
+    hint = (
+        "bracket keys are no longer nested: Express 5 uses the 'simple' query parser; "
+        "`app.set('query parser', 'extended')` restores v4 behaviour"
+    )
+    hints: dict[str, str] = {}
+    for key in e:
+        if key in a or not isinstance(e[key], dict) or opts.mask.masks_body(segs + [key], opts.route):
+            continue
+        pattern = re.compile(rf"^{re.escape(key)}\[([^\]]+)\](?:\[[^\]]*\])*$")
+        for extra in a:
+            if extra in e or opts.mask.masks_body(segs + [extra], opts.route):
+                continue
+            match = pattern.match(extra)
+            if match and match.group(1) in e[key]:
+                hints[key] = hint
+                hints[extra] = hint
+    return hints
+
+
+def _rename_hints(e: dict, a: dict, segs: list[str | int], opts: DiffOptions) -> dict[str, str]:
+    """Hint when a missing and an extra key in the same object hold the same value: the
+    field was probably renamed. Only unambiguous pairs are hinted (the value must match
+    exactly one missing and one extra key), and null is too common to be a signal."""
+    missing = [
+        k for k in e
+        if k not in a and e[k] is not None and not opts.mask.masks_body(segs + [k], opts.route)
+    ]
+    extra = [
+        k for k in a
+        if k not in e and a[k] is not None and not opts.mask.masks_body(segs + [k], opts.route)
+    ]
+
+    def same_value(x: Any, y: Any) -> bool:
+        return shape_type(x) == shape_type(y) and x == y
+
+    hints: dict[str, str] = {}
+    for mkey in missing:
+        matches = [k for k in extra if same_value(e[mkey], a[k])]
+        if len(matches) != 1:
+            continue
+        ekey = matches[0]
+        if sum(1 for k in missing if same_value(e[k], a[ekey])) != 1:
+            continue
+        hint = (
+            f"probably renamed `{mkey}` -> `{ekey}` "
+            "(alias / serialization_alias / a JSON naming convention changed?)"
+        )
+        hints[mkey] = hint
+        hints[ekey] = hint
+    return hints
+
+
 def _walk(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Finding]) -> None:
     if opts.mask.masks_body(segs, opts.route):
         _check_masked_shape(e, a, segs, opts, out)
@@ -816,6 +873,7 @@ def _walk(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Fi
         return
 
     if te == "object":
+        hints = {**_rename_hints(e, a, segs, opts), **_express_query_hints(e, a, segs, opts)}
         for key in e:
             child = segs + [key]
             if key not in a:
@@ -831,7 +889,7 @@ def _walk(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Fi
                         )
                     )
                 else:
-                    out.append(Finding("missing_key", cpath, ERROR, e[key], MISSING))
+                    out.append(Finding("missing_key", cpath, ERROR, e[key], MISSING, hints.get(key)))
             else:
                 _walk(e[key], a[key], child, opts, out)
         for key in a:
@@ -841,8 +899,8 @@ def _walk(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Fi
             if opts.mask.masks_body(child, opts.route):
                 _check_masked_shape(MISSING, a[key], child, opts, out)
                 continue
-            hint = None
-            if a[key] is None:
+            hint = hints.get(key)
+            if hint is None and a[key] is None:
                 hint = "new key with null value (a field that v1 excluded when unset/None?)"
             out.append(Finding("extra_key", render_path(child), WARN, MISSING, a[key], hint))
         return
@@ -1001,6 +1059,17 @@ def _type_hint(e: Any, a: Any) -> str | None:
             if ta == "str":
                 return "same value, now serialized as a string (Decimal/int -> str? check serializers)"
             return "same value, now serialized as a number"
+    if (
+        isinstance(e, str)
+        and isinstance(a, list)
+        and len(a) >= 2
+        and all(isinstance(segment, str) and segment for segment in a)
+        and "/".join(a) == e
+    ):
+        return (
+            "a wildcard param is now an array of path segments "
+            "(Express 5 / path-to-regexp v8): use `req.params.name.join('/')`"
+        )
     if te == "null" and ta != "null":
         return "was null, now has a value (default changed?)"
     if ta == "null":
