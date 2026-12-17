@@ -6,7 +6,11 @@ endpoint never hides a real change to ``$.id`` on another.
 
 A noisy path keeps the types it was seen with (``"types"``): replay ignores its value but
 still fails when it turns into another type, e.g. a UUID that becomes ``null``, or when a
-noisy header or cookie stops being sent (``str`` = present, ``missing`` = absent).
+noisy header or cookie stops being sent (``str`` = present, ``missing`` = absent). A noisy
+string also keeps its format class (``"format"``, e.g. ``uuid-lower`` or
+``datetime-offset-0``) when both calibration runs agree on it, so a timestamp that switches
+from ``+00:00`` to ``Z`` fails replay while a field whose format genuinely varies learns
+no format and stays value-only noise.
 
 The status code is never masked. If the baseline cannot reproduce a recorded status, the
 exchange is reported as *unstable* instead: that is a state problem, not noise.
@@ -28,6 +32,7 @@ from .diff import (
     parse_set_cookie,
     shape_type,
     short_repr,
+    string_format,
     values_at,
 )
 from .replay import ReplayConfig, capture, select
@@ -63,6 +68,16 @@ class NoisyPath:
     example: tuple[Any, Any] | None = None
     volatile: bool = False
     types: set[str] = field(default_factory=set)  # JSON types seen (headers: str/missing)
+    # String format classes seen in the calibration runs (None: a string with no class).
+    formats: set[str | None] = field(default_factory=set)
+    format_seen: int = 0  # string values the formats above were learned from
+
+    @property
+    def learned_format(self) -> str | None:
+        """The format to store, only when at least two run values agreed on one class."""
+        if self.format_seen >= 2 and len(self.formats) == 1:
+            return next(iter(self.formats))
+        return None
 
     @property
     def drift_only(self) -> bool:
@@ -84,6 +99,8 @@ class NoisyPath:
         }
         if self.types:
             entry["types"] = sorted(self.types)
+        if self.learned_format:
+            entry["format"] = self.learned_format
         if self.example:
             entry["example"] = [short_repr(self.example[0], 60), short_repr(self.example[1], 60)]
         if self.drift_only:
@@ -186,9 +203,11 @@ def calibrate(
             result.unstable[ex_id] = unstable
             continue
         result.calibrated += 1
+        touched: set[tuple[str, str]] = set()
         for name_a, name_b, finding, a, b in pending:
             path = generalize(finding.path)
             key = (route, path)
+            touched.add(key)
             noisy = result.noisy.get(key)
             if noisy is None:
                 noisy = result.noisy[key] = NoisyPath(path=path, scope=route)
@@ -199,6 +218,8 @@ def calibrate(
             noisy.seen_in.add(f"{name_a}~{name_b}")
             noisy.exchanges.add(ex_id)
             noisy.types |= _types_at(finding.path, a, b)
+        for key in touched:
+            _learn_format(result.noisy[key], observed)
         result.routes.add(route)
 
     _prune_covered(result)
@@ -224,6 +245,30 @@ def calibrate(
     if result.calibrated == 0:
         result.warnings.append("no exchange could be calibrated (all skipped or failed)")
     return result
+
+
+def _learn_format(noisy: NoisyPath, runs: Sequence[Mapping[str, Any] | None]) -> None:
+    """Record the string format classes the calibration runs showed at a noisy path.
+
+    Only the runs count, not the recording: the format is learned when the baseline
+    itself is consistent, and :attr:`NoisyPath.learned_format` stays ``None`` when the
+    runs disagree or a string has no recognisable class, so a genuinely varying format
+    never produces false failures. Non-strings (``null``, a missing key) are the type
+    check's business and do not block learning.
+    """
+    if not noisy.path.startswith("$"):
+        return
+    segs = parse_path(noisy.path)
+    for response in runs:
+        if response is None:
+            continue
+        body = response.get("body") or {}
+        if body.get("encoding") != "json":
+            continue
+        for value in values_at(body.get("data"), segs):
+            if isinstance(value, str):
+                noisy.formats.add(string_format(value))
+                noisy.format_seen += 1
 
 
 def _types_at(path: str, *responses: Mapping[str, Any]) -> set[str]:
