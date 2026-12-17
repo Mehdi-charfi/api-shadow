@@ -22,6 +22,7 @@ from .report import (
     render_calibration,
     render_exchange,
     render_exchange_list,
+    render_html,
     render_junit_xml,
     render_markdown,
     render_record_summary,
@@ -304,6 +305,7 @@ def replay_cmd(
     markdown: Path | None = typer.Option(
         None, "--markdown", help="Append a Markdown summary to FILE (e.g. \"$GITHUB_STEP_SUMMARY\")."
     ),
+    html_out: Path | None = typer.Option(None, "--html", help="Write a self-contained HTML report to FILE."),
 ) -> None:
     """Replay the session against the NEW server. Exit 0 if everything matches, 1 otherwise."""
     st = store()
@@ -328,6 +330,9 @@ def replay_cmd(
         markdown.parent.mkdir(parents=True, exist_ok=True)
         with markdown.open("a", encoding="utf-8") as fh:
             fh.write(render_markdown(report))
+    if html_out is not None:
+        html_out.parent.mkdir(parents=True, exist_ok=True)
+        html_out.write_text(render_html(report), encoding="utf-8")
     if as_json:
         print_json(report.to_dict())
     else:
