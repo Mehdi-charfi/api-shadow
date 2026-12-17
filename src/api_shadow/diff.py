@@ -132,6 +132,61 @@ def shape_type(value: Any) -> str:
     return "number" if t in ("int", "float") else t
 
 
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_UUID_COMPACT_RE = re.compile(r"^[0-9a-fA-F]{32}$")
+_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.(\d+))?$")
+_DATETIME_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.(\d+))?)?"
+    r"(Z|z|[+-]\d{2}:\d{2}|[+-]\d{4}|[+-]\d{2})?$"
+)
+
+
+def string_format(value: Any) -> str | None:
+    """The format class of a string a noise mask can keep checking, or ``None``.
+
+    Recognised classes: ISO datetimes (offset style and fractional-second precision,
+    e.g. ``datetime-offset-0``, ``datetime-z-6``, ``datetime-naive-3``), UUIDs and
+    their case (``uuid-lower``, ``uuid-upper``, ``uuid-compact-lower``), and numbers
+    written as strings by their decimal places (``decimal-2``). Anything else has no
+    format class, so calibration never learns one for it.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    match = _DATETIME_RE.match(text)
+    if match and _parse_iso(text) is not None:
+        fraction, offset = match.groups()
+        if offset is None:
+            style = "naive"
+        elif offset in ("Z", "z"):
+            style = "z"
+        elif ":" in offset:
+            style = "offset"
+        elif len(offset) == 5:
+            style = "offset-compact"
+        else:
+            style = "offset-hour"
+        return f"datetime-{style}-{len(fraction) if fraction else 0}"
+    if _UUID_RE.match(text) or _UUID_COMPACT_RE.match(text):
+        letters = [c for c in text if c.isalpha()]
+        case = ""
+        if letters and all(c.islower() for c in letters):
+            case = "-lower"
+        elif letters and all(c.isupper() for c in letters):
+            case = "-upper"
+        elif letters:
+            case = "-mixed"
+        compact = "-compact" if "-" not in text else ""
+        return f"uuid{compact}{case}"
+    match = _DECIMAL_RE.match(text)
+    if match:
+        fraction = match.group(1)
+        return f"decimal-{len(fraction) if fraction else 0}"
+    return None
+
+
 def short_repr(value: Any, limit: int = 60) -> str:
     if value is MISSING:
         return "<missing>"
@@ -298,9 +353,12 @@ class Mask:
     Learned noise (``"source": "calibrate"``) hides a path's *value*, not its *shape*:
     replay still reports a ``type_changed`` when the value becomes a type other than the
     recorded one or one listed in the entry's ``"types"`` (which calibration learns), so a
-    noisy UUID that turns into ``null`` or disappears fails the replay. Entries you add
-    yourself (``ignore``, ``--redact-field``) accept any change unless they list ``"types"``;
-    ``"types": "any"`` lets a calibrated path change type too.
+    noisy UUID that turns into ``null`` or disappears fails the replay. When calibration
+    also learned a string ``"format"`` (see :func:`string_format`), a value that keeps
+    its type but changes format, e.g. ``+00:00`` becoming ``Z``, is a ``format_changed``.
+    Entries you add yourself (``ignore``, ``--redact-field``) accept any change unless
+    they list ``"types"``; ``"types": "any"`` lets a calibrated path change type and
+    format too. Entries without a ``"format"`` are checked by type only, as before.
     """
 
     body: list[tuple[str, list[str | int]]] = field(default_factory=list)
@@ -309,6 +367,8 @@ class Mask:
     # Headers and cookies have two "types": ``str`` (present) and ``missing``.
     body_types: list[frozenset[str] | str] = field(default_factory=list)
     other_types: list[frozenset[str] | str] = field(default_factory=list)
+    # Parallel to ``body``: the learned string format class at that path, if any.
+    body_formats: list[str | None] = field(default_factory=list)
 
     @classmethod
     def from_data(cls, data: Mapping[str, Any] | None) -> Mask:
@@ -321,28 +381,46 @@ class Mask:
             types = entry.get("types")
             if types is None and entry.get("source") == "calibrate":
                 types = ()  # learned before types were recorded: only the recorded type
-            mask.add(entry["path"], entry.get("scope") or "*", types)
+            mask.add(entry["path"], entry.get("scope") or "*", types, entry.get("format"))
         return mask
 
     @classmethod
-    def of(cls, paths: Iterable[str], scope: str = "*", types: Iterable[str] | str | None = None) -> Mask:
+    def of(
+        cls,
+        paths: Iterable[str],
+        scope: str = "*",
+        types: Iterable[str] | str | None = None,
+        format: str | None = None,
+    ) -> Mask:
         mask = cls()
         for p in paths:
-            mask.add(p, scope, types)
+            mask.add(p, scope, types, format)
         return mask
 
-    def add(self, path: str, scope: str = "*", types: Iterable[str] | str | None = None) -> None:
+    def add(
+        self,
+        path: str,
+        scope: str = "*",
+        types: Iterable[str] | str | None = None,
+        format: str | None = None,
+    ) -> None:
         """Mask ``path``. ``types`` None or ``"any"`` ignores every change; a list of types
-        (empty included) still checks the value's type against the recorded one."""
+        (empty included) still checks the value's type against the recorded one, and
+        ``format`` (a :func:`string_format` class) still checks a string's format."""
         if types is None or types == ANY_TYPE:
             rule: frozenset[str] | str = ANY_TYPE
         elif isinstance(types, str):
             raise PathError(f"{path}: 'types' must be a list of JSON types or {ANY_TYPE!r}")
         else:
             rule = frozenset(types)
+        if format is not None and (not isinstance(format, str) or not format):
+            raise PathError(f"{path}: 'format' must be a format class string")
         if path.startswith("$"):
             self.body.append((scope, parse_path(path)))
             self.body_types.append(rule)
+            self.body_formats.append(format)
+        elif format is not None:
+            raise PathError(f"{path}: 'format' is only checked for body paths")
         else:
             path = path.lower()
             self.other.append((scope, path))
@@ -375,11 +453,22 @@ class Mask:
                 found = (found or set()) | set(types)
         return None if found is None else frozenset(found)
 
-    def typed_body_rules(self, route: str | None) -> list[tuple[list[str | int], frozenset[str]]]:
-        """Body entries on ``route`` that still check types (not ``any``)."""
+    def allowed_formats(self, segs: Sequence[str | int], route: str | None) -> frozenset[str] | None:
+        """String format classes learned for exactly ``segs``, or ``None`` when no entry
+        naming this path learned one (old masks included: type checks only)."""
+        found: set[str] = set()
+        for (scope, pat), fmt in zip(self.body, self.body_formats):
+            if fmt and (scope == "*" or scope == route) and _segments_match(pat, segs, prefix=False):
+                found.add(fmt)
+        return frozenset(found) if found else None
+
+    def typed_body_rules(
+        self, route: str | None
+    ) -> list[tuple[list[str | int], frozenset[str], str | None]]:
+        """Body entries on ``route`` that still check types (not ``any``), with formats."""
         return [
-            (pat, types)
-            for (scope, pat), types in zip(self.body, self.body_types)
+            (pat, types, fmt)
+            for (scope, pat), types, fmt in zip(self.body, self.body_types, self.body_formats)
             if (scope == "*" or scope == route) and types != ANY_TYPE
         ]
 
@@ -767,12 +856,23 @@ def diff_json(expected: Any, actual: Any, options: DiffOptions | None = None) ->
 
 
 def _check_masked_shape(e: Any, a: Any, segs: list[str | int], opts: DiffOptions, out: list[Finding]) -> None:
-    """A masked path hides its value, not its type: flag a type the mask did not allow."""
+    """A masked path hides its value, not its shape: flag a type the mask did not allow,
+    and a string whose format class is not the one calibration learned."""
     allowed = opts.mask.allowed_types(segs, opts.route)
     if allowed is None or allowed == ANY_TYPE:
         return
     te, ta = shape_type(e), shape_type(a)
     if ta == te or ta in allowed:
+        formats = opts.mask.allowed_formats(segs, opts.route)
+        if formats and isinstance(a, str) and string_format(a) not in formats:
+            learned = " or ".join(sorted(formats))
+            out.append(
+                Finding(
+                    "format_changed", render_path(segs), ERROR, e, a,
+                    f"noisy path (its value is ignored), but its format changed: "
+                    f"{learned} -> {string_format(a) or 'unrecognised'}",
+                )
+            )
         return
     path = render_path(segs)
     note = "noisy path (its value is ignored)"
@@ -961,10 +1061,10 @@ def _check_unordered_shapes(e: list, a: list, item_segs: list[str | int], opts: 
     """Noisy fields inside unordered items: items cannot be paired, so compare type sets.
 
     Every type the candidate shows at a noisy path must be one the recorded items had there
-    or one calibration learned.
+    or one calibration learned, and a learned string format must still hold per item.
     """
     n = len(item_segs)
-    for pat, learned in opts.mask.typed_body_rules(opts.route):
+    for pat, learned, fmt in opts.mask.typed_body_rules(opts.route):
         if len(pat) <= n or not _segments_match(pat[:n], item_segs, prefix=False):
             continue
         rel = pat[n:]
@@ -977,6 +1077,19 @@ def _check_unordered_shapes(e: list, a: list, item_segs: list[str | int], opts: 
                 Finding(kind, path, severity, sorted(allowed), t,
                         f"noisy path in an unordered array (its value is ignored), but an item now has type {t}")
             )
+        if fmt:
+            bad = {
+                string_format(v) or "unrecognised"
+                for item in a
+                for v in values_at(item, rel)
+                if isinstance(v, str) and string_format(v) != fmt
+            }
+            for actual_format in sorted(bad):
+                out.append(
+                    Finding("format_changed", path, ERROR, fmt, actual_format,
+                            "noisy path in an unordered array (its value is ignored), "
+                            f"but an item now has format {actual_format}")
+                )
 
 
 def _walk_unordered(e: list, a: list, segs: list[str | int], opts: DiffOptions, out: list[Finding]) -> None:
