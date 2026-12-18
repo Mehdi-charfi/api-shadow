@@ -3,8 +3,10 @@
     python scripts/npm_stage.py platform linux-x64 build/binary/api-shadow dist-npm
     python scripts/npm_stage.py main dist-npm
 
-* ``platform``: ``api-shadow-cli-<os>-<arch>``, holding the program built by
+* ``platform``: ``@api-shadow/cli-<os>-<arch>``, holding the program built by
   scripts/build_binary.py, limited to that OS and CPU with npm's ``os`` / ``cpu`` fields.
+  The platform packages live under the ``@api-shadow`` scope (like ``@esbuild/linux-x64``):
+  only the project can publish there, and npm packs them as ``api-shadow-cli-<key>-<v>.tgz``.
 * ``main``: ``api-shadow-cli`` (npm/api-shadow-cli), the launcher; every platform package
   is an optional dependency, so npm installs only the one that matches the machine.
 
@@ -26,6 +28,12 @@ except ModuleNotFoundError:  # Python 3.10
 ROOT = Path(__file__).resolve().parent.parent
 MAIN = ROOT / "npm" / "api-shadow-cli"
 NAME = "api-shadow-cli"
+SCOPE = "@api-shadow"
+
+
+def platform_name(key: str) -> str:
+    """The npm name of the platform package for ``key``, e.g. ``@api-shadow/cli-linux-x64``."""
+    return f"{SCOPE}/cli-{key}"
 
 # npm platform key -> (os, cpu)
 PLATFORMS = {
@@ -57,8 +65,8 @@ def stage_platform(key: str, binary_dir: Path, out: Path) -> Path:
         sys.exit(f"{exe} not found: run scripts/build_binary.py first")
     os_name, cpu = PLATFORMS[key]
     base = base_manifest()
-    name = f"{NAME}-{key}"
-    target = out / name
+    name = platform_name(key)
+    target = out / f"{NAME}-{key}"
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(binary_dir, target / "bin" / "api-shadow")  # keeps the executable bit
     manifest = {
@@ -91,7 +99,7 @@ def stage_main(out: Path) -> Path:
     shutil.copytree(MAIN, target)
     manifest = base_manifest()
     manifest["version"] = version()
-    manifest["optionalDependencies"] = {f"{NAME}-{key}": version() for key in PLATFORMS}
+    manifest["optionalDependencies"] = {platform_name(key): version() for key in PLATFORMS}
     manifest["files"] = sorted(set(manifest["files"]) | {"README.md", "LICENSE"})
     write_json(target / "package.json", manifest)
     shutil.copy2(ROOT / "LICENSE", target / "LICENSE")

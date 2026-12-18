@@ -147,7 +147,8 @@ jobs:
           ls -l packs
           # "./" matters: npm reads "packs/x.tgz" as a GitHub repository ("user/repo").
           for f in ./packs/api-shadow-cli-*-*-"$version".tgz ./packs/api-shadow-cli-"$version".tgz; do
-            name=$(basename "$f" "-$version.tgz")
+            # The name comes from the tarball: platform packages are scoped (@api-shadow/cli-<key>).
+            name=$(tar -xOzf "$f" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name')
             if npm view "$name@$version" version > /dev/null 2>&1; then
               echo "$name@$version is already on npm, skipping"
               continue
