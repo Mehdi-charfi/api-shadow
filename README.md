@@ -260,7 +260,7 @@ To build and try the npm package locally (needs Node.js 18+):
 ```sh
 pip install pyinstaller
 python scripts/build_binary.py                                     # standalone program in build/binary/api-shadow/
-python scripts/npm_stage.py platform linux-x64 build/binary/api-shadow dist-npm   # your platform: linux-x64, linux-arm64, darwin-x64, darwin-arm64 or win32-x64
+python scripts/npm_stage.py platform linux-x64 build/binary/api-shadow dist-npm   # your platform: linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, darwin-x64, darwin-arm64 or win32-x64
 python scripts/npm_stage.py main dist-npm
 node scripts/npm_smoke.mjs build/binary/api-shadow/api-shadow      # --version and an MCP handshake (api-shadow.exe on Windows)
 ```

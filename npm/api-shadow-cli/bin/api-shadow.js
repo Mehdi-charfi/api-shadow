@@ -12,6 +12,8 @@ const pkg = require("../package.json");
 const PLATFORMS = {
   "linux-x64": "@api-shadow/cli-linux-x64",
   "linux-arm64": "@api-shadow/cli-linux-arm64",
+  "linux-x64-musl": "@api-shadow/cli-linux-x64-musl",
+  "linux-arm64-musl": "@api-shadow/cli-linux-arm64-musl",
   "darwin-x64": "@api-shadow/cli-darwin-x64",
   "darwin-arm64": "@api-shadow/cli-darwin-arm64",
   "win32-x64": "@api-shadow/cli-win32-x64",
@@ -35,10 +37,10 @@ function isMusl() {
 function findBinary() {
   const override = process.env.API_SHADOW_BINARY;
   if (override) return override;
-  const key = `${process.platform}-${process.arch}`;
+  const key = `${process.platform}-${process.arch}${isMusl() ? "-musl" : ""}`;
   const name = PLATFORMS[key];
-  if (!name || isMusl()) {
-    fail(`there is no prebuilt api-shadow for ${isMusl() ? `${key} (musl)` : key}. ${FALLBACK}`);
+  if (!name) {
+    fail(`there is no prebuilt api-shadow for ${key}. ${FALLBACK}`);
   }
   let dir;
   try {

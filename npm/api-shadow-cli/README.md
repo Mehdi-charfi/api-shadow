@@ -36,6 +36,6 @@ This registers the api-shadow MCP server with Claude Code, Cursor and Antigravit
 
 ## Supported platforms
 
-Linux x64 and arm64 (glibc), macOS Intel and Apple Silicon, Windows x64. npm installs only the one that matches your machine (from the `@api-shadow/cli-<os>-<arch>` packages). Anywhere else, install the Python package: `pipx install api-shadow`.
+Linux x64 and arm64 (glibc and musl/Alpine), macOS Intel and Apple Silicon, Windows x64. npm installs only the one that matches your machine (from the `@api-shadow/cli-<os>-<arch>` packages). Anywhere else, install the Python package: `pipx install api-shadow`.
 
 The full documentation, including the Express 4 → 5 and Fastify 4 → 5 examples, is on [GitHub](https://github.com/Mehdi-charfi/api-shadow).

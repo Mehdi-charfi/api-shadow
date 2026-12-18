@@ -35,13 +35,15 @@ def platform_name(key: str) -> str:
     """The npm name of the platform package for ``key``, e.g. ``@api-shadow/cli-linux-x64``."""
     return f"{SCOPE}/cli-{key}"
 
-# npm platform key -> (os, cpu)
+# npm platform key -> (os, cpu, libc or None)
 PLATFORMS = {
-    "linux-x64": ("linux", "x64"),
-    "linux-arm64": ("linux", "arm64"),
-    "darwin-x64": ("darwin", "x64"),
-    "darwin-arm64": ("darwin", "arm64"),
-    "win32-x64": ("win32", "x64"),
+    "linux-x64": ("linux", "x64", "glibc"),
+    "linux-arm64": ("linux", "arm64", "glibc"),
+    "linux-x64-musl": ("linux", "x64", "musl"),
+    "linux-arm64-musl": ("linux", "arm64", "musl"),
+    "darwin-x64": ("darwin", "x64", None),
+    "darwin-arm64": ("darwin", "arm64", None),
+    "win32-x64": ("win32", "x64", None),
 }
 
 
@@ -63,7 +65,7 @@ def stage_platform(key: str, binary_dir: Path, out: Path) -> Path:
     exe = binary_dir / ("api-shadow.exe" if key.startswith("win32") else "api-shadow")
     if not exe.is_file():
         sys.exit(f"{exe} not found: run scripts/build_binary.py first")
-    os_name, cpu = PLATFORMS[key]
+    os_name, cpu, libc = PLATFORMS[key]
     base = base_manifest()
     name = platform_name(key)
     target = out / f"{NAME}-{key}"
@@ -81,8 +83,8 @@ def stage_platform(key: str, binary_dir: Path, out: Path) -> Path:
         "files": ["bin/"],
         "preferUnplugged": True,
     }
-    if os_name == "linux":
-        manifest["libc"] = ["glibc"]
+    if libc:
+        manifest["libc"] = [libc]
     write_json(target / "package.json", manifest)
     (target / "README.md").write_text(
         f"# {name}\n\nThe prebuilt api-shadow program for {os_name} {cpu}, used by "
