@@ -13,7 +13,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from typer.testing import CliRunner
 
-from api_shadow.calibrate import calibrate, merged_mask
+from api_shadow.calibrate import NoisyPath, _learn_format, calibrate, merged_mask
 from api_shadow.cli import app as cli_app
 from api_shadow.diff import (
     WARN,
@@ -382,9 +382,9 @@ def test_calibration_learns_header_presence_and_replay_flags_a_dropped_header():
 
 
 def test_string_format_classes():
-    assert string_format("2026-01-01T10:00:00+00:00") == "datetime-offset-0"
-    assert string_format("2026-01-01T10:00:00.123456Z") == "datetime-z-6"
-    assert string_format("2026-01-01T10:00:00.123") == "datetime-naive-3"
+    assert string_format("2026-01-01T10:00:00+00:00") == "datetime-offset"
+    assert string_format("2026-01-01T10:00:00.123456Z") == "datetime-z"
+    assert string_format("2026-01-01T10:00:00.123") == "datetime-naive"
     assert string_format("6f1c2a9e-1b2c-4d5e-8f90-aaaaaaaaaaaa") == "uuid-lower"
     assert string_format("6F1C2A9E-1B2C-4D5E-8F90-AAAAAAAAAAAA") == "uuid-upper"
     assert string_format("12.50") == "decimal-2"
@@ -401,10 +401,10 @@ def _formatted(fmt, types=("str",)):
 @pytest.mark.parametrize(
     ("fmt", "recorded", "same_format", "changed_format"),
     [
-        ("datetime-offset-0", "2026-01-01T10:00:00+00:00",
+        ("datetime-offset", "2026-01-01T10:00:00+00:00",
          "2026-01-02T11:00:00+00:00", "2026-01-02T11:00:00Z"),
-        ("datetime-offset-0", "2026-01-01T10:00:00+00:00",
-         "2026-01-02T11:00:00+05:00", "2026-01-02T11:00:00.123456+00:00"),
+        ("datetime-offset", "2026-01-01T10:00:00+00:00",
+         "2026-01-02T11:00:00.123456+05:00", "2026-01-02T11:00:00Z"),
         ("uuid-lower", "6f1c2a9e-1b2c-4d5e-8f90-aaaaaaaaaaaa",
          "6f1c2a9e-1b2c-4d5e-8f90-bbbbbbbbbbbb", "6F1C2A9E-1B2C-4D5E-8F90-BBBBBBBBBBBB"),
         ("decimal-2", "12.50", "99.99", "99.9"),
@@ -421,8 +421,8 @@ def test_noisy_string_keeps_its_format(fmt, recorded, same_format, changed_forma
 def test_format_check_respects_any_manual_and_old_masks():
     changed = ({"v": "2026-01-01T10:00:00+00:00"}, {"v": "2026-01-01T10:00:00Z"})
     for entry in (
-        {"path": "$.v", "source": "calibrate", "types": "any", "format": "datetime-offset-0"},
-        {"path": "$.v", "source": "manual", "format": "datetime-offset-0"},
+        {"path": "$.v", "source": "calibrate", "types": "any", "format": "datetime-offset"},
+        {"path": "$.v", "source": "manual", "format": "datetime-offset"},
         {"path": "$.v", "source": "calibrate", "types": ["str"]},  # old mask: no format
     ):
         mask = Mask.from_data({"paths": [entry]})
@@ -464,7 +464,7 @@ def test_calibration_learns_format_when_runs_agree():
     with serve(_timestamp_app("+00:00")) as url:
         mask = merged_mask({"paths": []}, calibrate("s", recorded, url))
     (entry,) = [e for e in mask["paths"] if e["path"] == "$.created_at"]
-    assert entry["format"] == "datetime-offset-0"
+    assert entry["format"] == "datetime-offset"
     with serve(_timestamp_app("+00:00")) as url:
         assert replay("s", recorded, url, None, mask).ok
     with serve(_timestamp_app("Z")) as url:
@@ -491,3 +491,17 @@ def test_calibration_learns_no_format_when_runs_disagree():
     assert "format" not in entry
     with serve(_timestamp_app("Z")) as url:
         assert replay("s", recorded, url, None, mask).ok
+
+
+def test_calibration_format_needs_a_string_in_each_run():
+    noisy = NoisyPath(path="$.items[*].created_at", scope="*")
+    run1 = {"body": {"encoding": "json", "data": {"items": [
+        {"created_at": "2026-01-01T10:00:00+00:00"},
+        {"created_at": "2026-01-01T10:00:01+00:00"},
+    ]}}}
+    run2 = {"body": {"encoding": "json", "data": {"items": []}}}
+    _learn_format(noisy, [run1, run2])
+    assert noisy.learned_format is None
+    run2["body"]["data"]["items"] = [{"created_at": "2026-01-01T10:00:02.500+00:00"}]
+    _learn_format(noisy, [run1, run2])
+    assert noisy.learned_format == "datetime-offset"
