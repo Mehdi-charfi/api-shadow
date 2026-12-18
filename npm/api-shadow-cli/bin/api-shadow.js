@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Launcher for the api-shadow npm package. It runs the prebuilt api-shadow program from the
-// platform package npm installed (api-shadow-cli-<os>-<arch>), passing arguments, stdio,
+// platform package npm installed (@api-shadow/cli-<os>-<arch>), passing arguments, stdio,
 // signals and the exit code straight through. No Python is needed.
 "use strict";
 
@@ -10,13 +10,13 @@ const path = require("path");
 const pkg = require("../package.json");
 
 const PLATFORMS = {
-  "linux-x64": "api-shadow-cli-linux-x64",
-  "linux-arm64": "api-shadow-cli-linux-arm64",
-  "linux-x64-musl": "api-shadow-cli-linux-x64-musl",
-  "linux-arm64-musl": "api-shadow-cli-linux-arm64-musl",
-  "darwin-x64": "api-shadow-cli-darwin-x64",
-  "darwin-arm64": "api-shadow-cli-darwin-arm64",
-  "win32-x64": "api-shadow-cli-win32-x64",
+  "linux-x64": "@api-shadow/cli-linux-x64",
+  "linux-arm64": "@api-shadow/cli-linux-arm64",
+  "linux-x64-musl": "@api-shadow/cli-linux-x64-musl",
+  "linux-arm64-musl": "@api-shadow/cli-linux-arm64-musl",
+  "darwin-x64": "@api-shadow/cli-darwin-x64",
+  "darwin-arm64": "@api-shadow/cli-darwin-arm64",
+  "win32-x64": "@api-shadow/cli-win32-x64",
 };
 const FALLBACK = "Or install the Python package instead: pipx install api-shadow";
 

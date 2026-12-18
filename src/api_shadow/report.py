@@ -254,6 +254,78 @@ def render_markdown(report: ReplayReport, *, max_diffs: int = 5) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+_HTML_CSS = """
+:root{color-scheme:light dark;--bg:#fff;--fg:#1f2328;--dim:#656d76;--line:#d0d7de;--bad:#cf222e;--warn:#9a6700;--good:#1a7f37}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--dim:#8d96a0;--line:#30363d;--bad:#ff7b72;--warn:#d29922;--good:#3fb950}}
+body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);max-width:1100px;margin:2rem auto;padding:0 1rem}
+code,td{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+h1{font-size:1.4rem;margin:0}.dim{color:var(--dim)}.ok{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+details{border:1px solid var(--line);border-radius:6px;margin:.5rem 0;padding:.4rem .8rem}
+summary{cursor:pointer}table{border-collapse:collapse;width:100%;margin:.5rem 0}
+th,td{text-align:left;padding:.25rem .5rem;border-top:1px solid var(--line);vertical-align:top;word-break:break-word}
+"""
+
+
+def render_html(report: ReplayReport) -> str:
+    """Render a ReplayReport as one self-contained HTML file: no scripts, no external assets."""
+
+    def e(value: Any) -> str:
+        return html.escape(str(value), quote=True)
+
+    def row(f: Finding) -> str:
+        f = _redact_finding(f)
+        with_type = f.kind in ("type_changed", "number_format_changed")
+        hint = f'<br><span class="dim">{e(f.hint)}</span>' if f.hint else ""
+        cls = "bad" if f.is_error else "warn"
+        return (
+            f"<tr><td>{e(f.path)}{hint}</td><td>{e(f.kind)}</td>"
+            f"<td>{e(format_value(f.expected, with_type))}</td><td>{e(format_value(f.actual, with_type))}</td>"
+            f'<td class="{cls}">{e(f.severity)}</td></tr>'
+        )
+
+    def section(r: ExchangeResult) -> str:
+        status = ""
+        if r.expected_status != r.actual_status and r.actual_status is not None:
+            status = f' <span class="bad">status {e(r.expected_status)} {ARROW} {e(r.actual_status)}</span>'
+        label = {FAILED: "FAILED", ERRORED: "ERROR", SKIPPED: "SKIPPED"}.get(r.outcome, "PASSED")
+        cls = "bad" if r.outcome in (FAILED, ERRORED) else "warn" if r.outcome == SKIPPED or r.warnings else "ok"
+        body = f"<p>{e(r.reason)}</p>" if r.reason else ""
+        if r.findings:
+            body += (
+                "<table><tr><th>path</th><th>kind</th><th>expected</th><th>actual</th><th>severity</th></tr>"
+                + "".join(row(f) for f in r.findings)
+                + "</table>"
+            )
+        opened = " open" if r.outcome in (FAILED, ERRORED) else ""
+        return (
+            f"<details{opened}><summary><b class=\"{cls}\">{label}</b> <code>{e(r.method)} {e(r.path)}</code> "
+            f'<span class="dim">({e(r.id)})</span>{status}</summary>{body}</details>'
+        )
+
+    ranked = sorted(
+        report.results,
+        key=lambda r: (
+            0 if r.outcome in (FAILED, ERRORED)
+            else 1 if r.outcome == PASSED and r.warnings
+            else 2 if r.outcome == PASSED
+            else 3
+        ),
+    )  # sorted() is stable: exchanges keep their recorded order within a group
+    cls, icon = ("ok", CHECK) if report.ok else ("bad", CROSS)
+    warnings = "".join(f'<p class="warn">warning: {e(w)}</p>' for w in report.warnings)
+    return (
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>api-shadow replay: {e(report.session)}</title><style>{_HTML_CSS}</style></head><body>"
+        f"<h1>api-shadow replay: {e(report.session)}</h1>"
+        f'<p class="dim">candidate: <code>{e(report.target)}</code></p>'
+        f'<p class="{cls}"><b>{icon} {e(report.summary_line())}</b></p>{warnings}'
+        + "".join(section(r) for r in ranked)
+        + "</body></html>\n"
+    )
+
+
 def render_calibration(console: Console, result: Mapping[str, Any], mask_path: str) -> None:
     noisy = result["noisy_paths"]
     console.print(
@@ -366,6 +438,7 @@ __all__ = [
     "render_exchange",
     "render_exchange_list",
     "render_findings",
+    "render_html",
     "render_markdown",
     "render_record_summary",
     "render_replay",
