@@ -8,7 +8,7 @@ A noisy path keeps the types it was seen with (``"types"``): replay ignores its 
 still fails when it turns into another type, e.g. a UUID that becomes ``null``, or when a
 noisy header or cookie stops being sent (``str`` = present, ``missing`` = absent). A noisy
 string also keeps its format class (``"format"``, e.g. ``uuid-lower`` or
-``datetime-offset-0``) when both calibration runs agree on it, so a timestamp that switches
+``datetime-offset``) when both calibration runs agree on it, so a timestamp that switches
 from ``+00:00`` to ``Z`` fails replay while a field whose format genuinely varies learns
 no format and stays value-only noise.
 
@@ -70,12 +70,12 @@ class NoisyPath:
     types: set[str] = field(default_factory=set)  # JSON types seen (headers: str/missing)
     # String format classes seen in the calibration runs (None: a string with no class).
     formats: set[str | None] = field(default_factory=set)
-    format_seen: int = 0  # string values the formats above were learned from
+    format_runs: set[int] = field(default_factory=set)  # runs that showed a string here
 
     @property
     def learned_format(self) -> str | None:
-        """The format to store, only when at least two run values agreed on one class."""
-        if self.format_seen >= 2 and len(self.formats) == 1:
+        """The format to store, only when both runs showed a string and agreed."""
+        if len(self.format_runs) >= 2 and len(self.formats) == 1:
             return next(iter(self.formats))
         return None
 
@@ -259,7 +259,7 @@ def _learn_format(noisy: NoisyPath, runs: Sequence[Mapping[str, Any] | None]) ->
     if not noisy.path.startswith("$"):
         return
     segs = parse_path(noisy.path)
-    for response in runs:
+    for run_index, response in enumerate(runs):
         if response is None:
             continue
         body = response.get("body") or {}
@@ -268,7 +268,7 @@ def _learn_format(noisy: NoisyPath, runs: Sequence[Mapping[str, Any] | None]) ->
         for value in values_at(body.get("data"), segs):
             if isinstance(value, str):
                 noisy.formats.add(string_format(value))
-                noisy.format_seen += 1
+                noisy.format_runs.add(run_index)
 
 
 def _types_at(path: str, *responses: Mapping[str, Any]) -> set[str]:

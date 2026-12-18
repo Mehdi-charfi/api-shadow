@@ -146,8 +146,9 @@ _DATETIME_RE = re.compile(
 def string_format(value: Any) -> str | None:
     """The format class of a string a noise mask can keep checking, or ``None``.
 
-    Recognised classes: ISO datetimes (offset style and fractional-second precision,
-    e.g. ``datetime-offset-0``, ``datetime-z-6``, ``datetime-naive-3``), UUIDs and
+    Recognised classes: ISO datetimes by offset style only (e.g. ``datetime-offset``,
+    ``datetime-z``, ``datetime-naive``), so fractional-second precision changes
+    such as a trimmed trailing zero do not raise false alarms, UUIDs and
     their case (``uuid-lower``, ``uuid-upper``, ``uuid-compact-lower``), and numbers
     written as strings by their decimal places (``decimal-2``). Anything else has no
     format class, so calibration never learns one for it.
@@ -157,7 +158,7 @@ def string_format(value: Any) -> str | None:
     text = value.strip()
     match = _DATETIME_RE.match(text)
     if match and _parse_iso(text) is not None:
-        fraction, offset = match.groups()
+        _fraction, offset = match.groups()
         if offset is None:
             style = "naive"
         elif offset in ("Z", "z"):
@@ -168,7 +169,7 @@ def string_format(value: Any) -> str | None:
             style = "offset-compact"
         else:
             style = "offset-hour"
-        return f"datetime-{style}-{len(fraction) if fraction else 0}"
+        return f"datetime-{style}"
     if _UUID_RE.match(text) or _UUID_COMPACT_RE.match(text):
         letters = [c for c in text if c.isalpha()]
         case = ""
