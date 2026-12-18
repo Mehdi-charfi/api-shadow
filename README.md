@@ -181,7 +181,8 @@ Every tool description tells the agent that a migration isn't done until `run_re
 Commit a redacted session and its noise mask, then gate pull requests on them:
 
 ```sh
-api-shadow --root tests/shadow record --target http://localhost:8000 --session main --redact --redact-field '$.email'
+api-shadow --root tests/shadow record --target http://localhost:8000 --session main \
+  --redact --redact-field '$.email'
 api-shadow --root tests/shadow calibrate --baseline http://localhost:8000 --session main
 git add tests/shadow
 ```
