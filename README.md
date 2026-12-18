@@ -35,8 +35,9 @@ Rewrites break APIs in ways type checkers and unit tests don't see: the code is 
 
 - **Tested on real traffic.** Your tests check the cases you thought of. api-shadow replays what your users and frontend actually send.
 - **Noise is learned.** Replaying the old API twice shows which fields change on every call, so `updated_at` and `request_id` never cause false failures. There's nothing to configure by hand. The idea comes from Twitter's Diffy.
-- **Findings you can act on.** Every finding is a JSON path, a kind and a before/after value, and many come with a hint such as *same instant, different datetime format*.
+- **Findings you can act on.** Every finding is a JSON path, a kind and a before/after value, and many come with a hint such as *same instant, different datetime format* or *probably renamed `userName` -> `username`*.
 - **Honest.** It replays only safe methods unless you give it a reset command. Anything it can't verify is reported as `SKIPPED` with a reason, never silently passed. A run where nothing was compared fails.
+- **Easy to share.** `replay --html report.html` writes one self-contained page (failures first, secrets redacted, no scripts) to attach to a PR or keep as a CI artifact.
 - **Built for agents.** It has `--json` everywhere, exit codes and a stdio MCP server, so a coding agent can migrate, replay, read the diff and fix it in a loop.
 
 ## Install
@@ -98,7 +99,7 @@ The engine is general. It catches any change in status, headers or body:
 | `header_changed` / `cookie_changed` | error | `content-type`, `location`, `cache-control`, `allow`, `www-authenticate`, cookie names and attributes |
 | `body_changed` | error | text bodies compared exactly, binary bodies by SHA-256 |
 
-**It works with any HTTP API: FastAPI, Django, Flask, Express, NestJS, Next.js, Rails, Spring or Go.** The recorder is a plain reverse proxy and replay is plain HTTP. FastAPI and Pydantic get extra hints, but nothing in the engine depends on the framework.
+**It works with any HTTP API: FastAPI, Django, Flask, Express, NestJS, Next.js, Rails, Spring or Go.** The recorder is a plain reverse proxy and replay is plain HTTP. FastAPI, Pydantic and Express 5 (its new query parser and wildcard route parameters) get extra hints, but nothing in the engine depends on the framework.
 
 ## How it works
 
@@ -240,7 +241,7 @@ Options shared by `calibrate` and `replay`:
 - Path filter box for the HTML report
 - Traffic sampling from staging and production, with PII rules
 - WebSocket and gRPC recording
-- Framework-aware hints beyond Pydantic (Django REST Framework, Express, Rails)
+- Framework-aware hints beyond Pydantic and Express (Django REST Framework, Rails)
 
 Ideas and pull requests are welcome. Start with a [good first issue](https://github.com/Mehdi-charfi/api-shadow/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 

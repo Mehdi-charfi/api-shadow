@@ -22,6 +22,8 @@ npx api-shadow-cli calibrate --baseline http://localhost:3000 --session main
 npx api-shadow-cli replay --candidate http://localhost:3001 --session main
 ```
 
+Add `--html report.html` to get a self-contained report to attach to a PR or keep as a CI artifact.
+
 Or install it once in your project with `npm install --save-dev api-shadow-cli`, then run `npx api-shadow ...`.
 
 ## Use it from your AI agent (MCP)
@@ -34,6 +36,6 @@ This registers the api-shadow MCP server with Claude Code, Cursor and Antigravit
 
 ## Supported platforms
 
-Linux x64 and arm64 (glibc and musl/Alpine), macOS Intel and Apple Silicon, Windows x64. Anywhere else, install the Python package: `pipx install api-shadow`.
+Linux x64 and arm64 (glibc and musl/Alpine), macOS Intel and Apple Silicon, Windows x64. npm installs only the one that matches your machine (from the `@api-shadow/cli-<os>-<arch>` packages). Anywhere else, install the Python package: `pipx install api-shadow`.
 
-The full documentation, including the Express 4 → 5 example, is on [GitHub](https://github.com/Mehdi-charfi/api-shadow).
+The full documentation, including the Express 4 → 5 and Fastify 4 → 5 examples, is on [GitHub](https://github.com/Mehdi-charfi/api-shadow).
