@@ -13,7 +13,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from typer.testing import CliRunner
 
-from api_shadow.calibrate import calibrate, merged_mask
+from api_shadow.calibrate import NoisyPath, _learn_format, calibrate, merged_mask
 from api_shadow.cli import app as cli_app
 from api_shadow.diff import (
     WARN,
@@ -24,6 +24,7 @@ from api_shadow.diff import (
     diff_json,
     parse_path,
     render_path,
+    string_format,
 )
 from api_shadow.mcp_server import ToolContext, tool_get_exchange_diff
 from api_shadow.proxy import Recorder, create_proxy_app
@@ -260,6 +261,7 @@ def test_calibrated_noise_records_types():
     _, mask = _calibrated_request_id_mask()
     (entry,) = [e for e in mask["paths"] if e["path"] == "$.request_id"]
     assert entry["types"] == ["str"]
+    assert entry["format"] == "uuid-lower"
 
 
 @pytest.mark.parametrize(
@@ -374,3 +376,149 @@ def test_calibration_learns_header_presence_and_replay_flags_a_dropped_header():
     with serve(app(False)) as url:
         report = replay("s", recorded, url, cfg, mask)
     assert [(f.path, f.kind) for r in report.results for f in r.findings] == [("header:x-request-id", "header_missing")]
+
+
+# --------------------------------------------------------------------------- 13. noise keeps its format
+
+
+def test_string_format_classes():
+    assert string_format("2026-01-01T10:00:00+00:00") == "datetime-offset"
+    assert string_format("2026-01-01T10:00:00.123456Z") == "datetime-z"
+    assert string_format("2026-01-01T10:00:00.123") == "datetime-naive"
+    assert string_format("6f1c2a9e-1b2c-4d5e-8f90-aaaaaaaaaaaa") == "uuid-lower"
+    assert string_format("6F1C2A9E-1B2C-4D5E-8F90-AAAAAAAAAAAA") == "uuid-upper"
+    assert string_format("12.50") == "decimal-2"
+    assert string_format("12") == "decimal-0"
+    assert string_format("hello") is None
+    assert string_format(12.5) is None
+
+
+def _formatted(fmt, types=("str",)):
+    entry = {"path": "$.v", "source": "calibrate", "types": list(types), "format": fmt}
+    return Mask.from_data({"paths": [entry]})
+
+
+@pytest.mark.parametrize(
+    ("fmt", "recorded", "same_format", "changed_format"),
+    [
+        ("datetime-offset", "2026-01-01T10:00:00+00:00",
+         "2026-01-02T11:00:00+00:00", "2026-01-02T11:00:00Z"),
+        ("datetime-offset", "2026-01-01T10:00:00+00:00",
+         "2026-01-02T11:00:00.123456+05:00", "2026-01-02T11:00:00Z"),
+        ("uuid-lower", "6f1c2a9e-1b2c-4d5e-8f90-aaaaaaaaaaaa",
+         "6f1c2a9e-1b2c-4d5e-8f90-bbbbbbbbbbbb", "6F1C2A9E-1B2C-4D5E-8F90-BBBBBBBBBBBB"),
+        ("decimal-2", "12.50", "99.99", "99.9"),
+        ("decimal-2", "12.50", "0.01", "not-a-number"),
+    ],
+)
+def test_noisy_string_keeps_its_format(fmt, recorded, same_format, changed_format):
+    opts = DiffOptions(mask=_formatted(fmt))
+    assert diff_json({"v": recorded}, {"v": same_format}, opts) == []
+    (f,) = diff_json({"v": recorded}, {"v": changed_format}, opts)
+    assert (f.path, f.kind) == ("$.v", "format_changed")
+
+
+def test_format_check_respects_any_manual_and_old_masks():
+    changed = ({"v": "2026-01-01T10:00:00+00:00"}, {"v": "2026-01-01T10:00:00Z"})
+    for entry in (
+        {"path": "$.v", "source": "calibrate", "types": "any", "format": "datetime-offset"},
+        {"path": "$.v", "source": "manual", "format": "datetime-offset"},
+        {"path": "$.v", "source": "calibrate", "types": ["str"]},  # old mask: no format
+    ):
+        mask = Mask.from_data({"paths": [entry]})
+        assert diff_json(*changed, DiffOptions(mask=mask)) == []
+
+
+def test_format_check_still_allows_learned_null():
+    opts = DiffOptions(mask=_formatted("uuid-lower", types=("null", "str")))
+    recorded = {"v": "6f1c2a9e-1b2c-4d5e-8f90-aaaaaaaaaaaa"}
+    assert diff_json(recorded, {"v": None}, opts) == []
+    (f,) = diff_json(recorded, {"v": "6F1C2A9E-1B2C-4D5E-8F90-AAAAAAAAAAAA"}, opts)
+    assert f.kind == "format_changed"
+
+
+def test_unordered_array_noise_keeps_its_format():
+    entry = {"path": "$.items[*].rid", "source": "calibrate", "types": ["str"], "format": "uuid-lower"}
+    opts = DiffOptions.build(mask=Mask.from_data({"paths": [entry]}), unordered=["$.items"])
+    e = {"items": [{"id": 1, "rid": "6f1c2a9e-1b2c-4d5e-8f90-aaaaaaaaaaaa"}]}
+    same = {"items": [{"id": 1, "rid": "6f1c2a9e-1b2c-4d5e-8f90-bbbbbbbbbbbb"}]}
+    changed = {"items": [{"id": 1, "rid": "6F1C2A9E-1B2C-4D5E-8F90-BBBBBBBBBBBB"}]}
+    assert diff_json(e, same, opts) == []
+    (f,) = diff_json(e, changed, opts)
+    assert (f.path, f.kind) == ("$.items[*].rid", "format_changed")
+
+
+def _timestamp_app(style):
+    counter = itertools.count()
+
+    async def order(request):
+        stamp = f"2026-01-01T10:00:{next(counter):02d}{style}"
+        return JSONResponse({"id": 1, "created_at": stamp})
+
+    return Starlette(routes=[Route("/orders/{oid}", order)])
+
+
+def test_calibration_learns_format_when_runs_agree():
+    recorded = [make_exchange(1, "GET", "/orders/1", 200,
+                              {"id": 1, "created_at": "2026-01-01T09:00:00+00:00"})]
+    with serve(_timestamp_app("+00:00")) as url:
+        mask = merged_mask({"paths": []}, calibrate("s", recorded, url))
+    (entry,) = [e for e in mask["paths"] if e["path"] == "$.created_at"]
+    assert entry["format"] == "datetime-offset"
+    with serve(_timestamp_app("+00:00")) as url:
+        assert replay("s", recorded, url, None, mask).ok
+    with serve(_timestamp_app("Z")) as url:
+        report = replay("s", recorded, url, None, mask)
+    assert [(f.path, f.kind) for r in report.results for f in r.findings] == [
+        ("$.created_at", "format_changed")
+    ]
+
+
+def test_calibration_learns_no_format_when_runs_disagree():
+    counter = itertools.count()
+    styles = itertools.cycle(["+00:00", "Z"])
+
+    async def order(request):
+        stamp = f"2026-01-01T10:00:{next(counter):02d}{next(styles)}"
+        return JSONResponse({"id": 1, "created_at": stamp})
+
+    recorded = [make_exchange(1, "GET", "/orders/1", 200,
+                              {"id": 1, "created_at": "2026-01-01T09:00:00+00:00"})]
+    app = Starlette(routes=[Route("/orders/{oid}", order)])
+    with serve(app) as url:
+        mask = merged_mask({"paths": []}, calibrate("s", recorded, url))
+    (entry,) = [e for e in mask["paths"] if e["path"] == "$.created_at"]
+    assert "format" not in entry
+    with serve(_timestamp_app("Z")) as url:
+        assert replay("s", recorded, url, None, mask).ok
+
+
+def test_calibration_format_needs_a_string_in_each_run():
+    noisy = NoisyPath(path="$.items[*].created_at", scope="*")
+    run1 = {"body": {"encoding": "json", "data": {"items": [
+        {"created_at": "2026-01-01T10:00:00+00:00"},
+        {"created_at": "2026-01-01T10:00:01+00:00"},
+    ]}}}
+    run2 = {"body": {"encoding": "json", "data": {"items": []}}}
+    _learn_format(noisy, [run1, run2])
+    assert noisy.learned_format is None
+    run2["body"]["data"]["items"] = [{"created_at": "2026-01-01T10:00:02.500+00:00"}]
+    _learn_format(noisy, [run1, run2])
+    assert noisy.learned_format == "datetime-offset"
+
+
+def test_calibration_decimal_format_needs_padding_evidence():
+    def runs(values):
+        return [{"body": {"encoding": "json", "data": {"price": v}}} for v in values]
+
+    noisy = NoisyPath(path="$.price", scope="*")
+    _learn_format(noisy, runs(["12.51", "99.99"]))
+    assert noisy.learned_format is None
+
+    noisy = NoisyPath(path="$.price", scope="*")
+    _learn_format(noisy, runs(["12.50", "99.99"]))
+    assert noisy.learned_format == "decimal-2"
+
+    noisy = NoisyPath(path="$.price", scope="*")
+    _learn_format(noisy, runs(["12", "99"]))
+    assert noisy.learned_format is None
