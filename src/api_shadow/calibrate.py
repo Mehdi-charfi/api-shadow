@@ -71,12 +71,18 @@ class NoisyPath:
     # String format classes seen in the calibration runs (None: a string with no class).
     formats: set[str | None] = field(default_factory=set)
     format_runs: set[int] = field(default_factory=set)  # runs that showed a string here
+    decimal_padded: bool = False  # a calibration decimal fraction ended in 0
 
     @property
     def learned_format(self) -> str | None:
         """The format to store, only when both runs showed a string and agreed."""
         if len(self.format_runs) >= 2 and len(self.formats) == 1:
-            return next(iter(self.formats))
+            fmt = next(iter(self.formats))
+            # Decimals: only learn when a value was padded (fraction ends in 0),
+            # else trailing-zero trimming makes decimal-N a false alarm.
+            if fmt is not None and fmt.startswith("decimal-") and not self.decimal_padded:
+                return None
+            return fmt
         return None
 
     @property
@@ -269,6 +275,9 @@ def _learn_format(noisy: NoisyPath, runs: Sequence[Mapping[str, Any] | None]) ->
             if isinstance(value, str):
                 noisy.formats.add(string_format(value))
                 noisy.format_runs.add(run_index)
+                fraction = value.strip().partition(".")[2]
+                if fraction.isdigit() and fraction.endswith("0"):
+                    noisy.decimal_padded = True
 
 
 def _types_at(path: str, *responses: Mapping[str, Any]) -> set[str]:
