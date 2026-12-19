@@ -505,3 +505,20 @@ def test_calibration_format_needs_a_string_in_each_run():
     run2["body"]["data"]["items"] = [{"created_at": "2026-01-01T10:00:02.500+00:00"}]
     _learn_format(noisy, [run1, run2])
     assert noisy.learned_format == "datetime-offset"
+
+
+def test_calibration_decimal_format_needs_padding_evidence():
+    def runs(values):
+        return [{"body": {"encoding": "json", "data": {"price": v}}} for v in values]
+
+    noisy = NoisyPath(path="$.price", scope="*")
+    _learn_format(noisy, runs(["12.51", "99.99"]))
+    assert noisy.learned_format is None
+
+    noisy = NoisyPath(path="$.price", scope="*")
+    _learn_format(noisy, runs(["12.50", "99.99"]))
+    assert noisy.learned_format == "decimal-2"
+
+    noisy = NoisyPath(path="$.price", scope="*")
+    _learn_format(noisy, runs(["12", "99"]))
+    assert noisy.learned_format is None
