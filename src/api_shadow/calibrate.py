@@ -71,7 +71,7 @@ class NoisyPath:
     # String format classes seen in the calibration runs (None: a string with no class).
     formats: set[str | None] = field(default_factory=set)
     format_runs: set[int] = field(default_factory=set)  # runs that showed a string here
-    decimal_padded: bool = False  # a calibration decimal fraction ended in 0
+    decimal_padded: bool = False  # a calibration value had a padded fraction, e.g. 12.50
 
     @property
     def learned_format(self) -> str | None:
@@ -276,7 +276,8 @@ def _learn_format(noisy: NoisyPath, runs: Sequence[Mapping[str, Any] | None]) ->
                 noisy.formats.add(string_format(value))
                 noisy.format_runs.add(run_index)
                 fraction = value.strip().partition(".")[2]
-                if fraction.isdigit() and fraction.endswith("0"):
+                # A lone "0" is no evidence: Python writes every whole float as "12.0".
+                if fraction.isdigit() and len(fraction) > 1 and fraction.endswith("0"):
                     noisy.decimal_padded = True
 
 

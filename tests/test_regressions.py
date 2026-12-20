@@ -522,3 +522,7 @@ def test_calibration_decimal_format_needs_padding_evidence():
     noisy = NoisyPath(path="$.price", scope="*")
     _learn_format(noisy, runs(["12", "99"]))
     assert noisy.learned_format is None
+
+    noisy = NoisyPath(path="$.price", scope="*")
+    _learn_format(noisy, runs(["12.0", "99.5"]))  # Python's str(float): not padded
+    assert noisy.learned_format is None

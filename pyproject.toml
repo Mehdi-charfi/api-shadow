@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "api-shadow"
-version = "0.5.1"
+version = "0.5.2"
 description = "Record real HTTP traffic against your API, rewrite it, replay every request against the new version and get a precise, noise-filtered diff."
 readme = "README.md"
 requires-python = ">=3.10"

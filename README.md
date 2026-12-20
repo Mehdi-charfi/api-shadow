@@ -53,7 +53,7 @@ api-shadow --version
 npx api-shadow-cli --version       # or: npm install --save-dev api-shadow-cli, then npx api-shadow
 ```
 
-It runs on Linux, macOS and Windows, with Python 3.10+ or Node.js 18+. It needs no service, daemon or account.
+It runs on Linux (Alpine included), macOS and Windows, with Python 3.10+ or Node.js 18+. It needs no service, daemon or account.
 
 ## Quick start
 
@@ -96,6 +96,7 @@ The engine is general. It catches any change in status, headers or body:
 | `missing_key` / `extra_key` | error / warn | a field disappeared / a new field appeared |
 | `array_length_changed` | error | `3 → 2 items` |
 | `number_format_changed` | warn | `1 → 1.0` |
+| `format_changed` | error | a noisy timestamp went from `+00:00` to `Z`, or a noisy UUID from lower to upper case |
 | `header_changed` / `cookie_changed` | error | `content-type`, `location`, `cache-control`, `allow`, `www-authenticate`, cookie names and attributes |
 | `body_changed` | error | text bodies compared exactly, binary bodies by SHA-256 |
 
@@ -116,6 +117,7 @@ The engine is general. It catches any change in status, headers or body:
 - Noise is **scoped to the route** it was seen on, so a volatile `$.id` on `POST /orders` doesn't hide a real change to `$.id` on `GET /users/{id}`.
 - A **status code is never noise**. An exchange whose status the old API can't reproduce is reported as *unstable* and contributes nothing to the mask.
 - Noise **keeps its type**. The mask records the JSON types each noisy path was seen with, so replay ignores a new `request_id` value but still fails when the UUID turns into `null`, a number, or disappears. This holds inside unordered arrays too, and a noisy header or cookie must still be sent.
+- Noise **keeps its format**. When both calibration runs agree, the mask also records how a noisy string is written: the timestamp's offset style, the UUID's case, or the number of decimals when the API pads them (`"12.50"`). A new value passes; a new format fails. Sessions calibrated before 0.5.2 keep working; run `calibrate` again to learn formats.
 - Paths that changed since recording but are stable across runs are flagged as likely **state drift**.
 
 **Replay.** Every exchange is sent to the new API, compared to the recording, and filtered through the mask. The comparison is ordered: status, then meaningful headers, then a deep JSON diff. Object key order is ignored. Arrays are compared by index, or as multisets with `--unordered-arrays`. The JSON parser keeps every number exactly: if a value can't round-trip as a float, the body is compared as exact text, so no precision is lost silently.

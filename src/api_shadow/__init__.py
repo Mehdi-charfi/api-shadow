@@ -1,3 +1,3 @@
 """api-shadow: record HTTP traffic, replay it against a rewritten API, diff what changed."""
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"
