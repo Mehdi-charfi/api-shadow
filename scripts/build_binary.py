@@ -49,6 +49,7 @@ def main() -> None:
         "--name", "api-shadow",
         "--onedir",
         "--console",
+        "--noupx",  # PyInstaller uses UPX if it finds it; UPX trips antivirus tools
         "--noconfirm",
         "--clean",
         "--distpath", str(OUT),
